@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { and, eq, gt, lte, sql } from 'drizzle-orm'
-import type { CollectedJob } from '@jobflow/core/greenhouse'
+import type { NormalizedJob } from '@jobflow/core/posting'
 import { type connectDatabase } from './client.ts'
-import { approvedBoards, fetchGreenhouseBoard, type BoardResult } from './greenhouse.ts'
+import type { BoardResult } from './board-http.ts'
+import { adapters, approvedSources } from './sources.ts'
 import { collectionAttempt, collectionBoard, collectionRun, job, jobSnapshot } from './schema.ts'
 
 type Db = ReturnType<typeof connectDatabase>['db']
@@ -73,8 +74,8 @@ async function assertLease(tx: Tx, claim: Claim) {
   if (!active) throw new Error('Collector lease no longer held.')
 }
 
-async function storePosting(tx: Tx, board: string, company: string, posting: CollectedJob) {
-  const identity = { provider: 'greenhouse', board, externalId: posting.externalId }
+async function storePosting(tx: Tx, provider: string, board: string, company: string, posting: NormalizedJob) {
+  const identity = { provider, board, externalId: posting.externalId }
   const [created] = await tx.insert(job).values({
     ...identity, revision: 0, firstSeenAt: sql`now()`, lastSeenAt: sql`now()`,
   }).onConflictDoNothing({ target: [job.provider, job.board, job.externalId] }).returning({ id: job.id })
@@ -97,20 +98,20 @@ async function storePosting(tx: Tx, board: string, company: string, posting: Col
   return { added: Number(Boolean(created)), revised: Number(revised && !created) }
 }
 
-async function recordBoard(db: Db, claim: Claim, result: BoardResult, company: string) {
+async function recordBoard(db: Db, claim: Claim, result: BoardResult, provider: keyof typeof adapters, company: string) {
   await db.transaction(async (tx) => {
     await assertLease(tx, claim)
     let added = 0
     let revised = 0
     if ('jobs' in result) {
       for (const posting of result.jobs) {
-        const change = await storePosting(tx, result.board, company, posting)
+        const change = await storePosting(tx, provider, result.board, company, posting)
         added += change.added
         revised += change.revised
       }
     }
     await tx.insert(collectionBoard).values({
-      ...claim, board: result.board, status: 'jobs' in result ? 'success' : 'failed',
+      ...claim, board: provider === 'greenhouse' ? result.board : provider + ':' + result.board, status: 'jobs' in result ? 'success' : 'failed',
       httpAttempts: result.attempts, added, revised,
       matched: 'jobs' in result ? result.jobs.length : 0, error: 'error' in result ? result.error : null,
     })
@@ -127,18 +128,18 @@ async function finish(db: Db, claim: Claim, status: 'success' | 'partial' | 'fai
 }
 
 export async function collect(db: Db, options: {
-  boards: string; trigger: Trigger; day?: string; request?: typeof fetch;
+  boards: string; additionalBoards?: string; trigger: Trigger; day?: string; request?: typeof fetch;
 }) {
-  const boards = approvedBoards(options.boards)
+  const boards = approvedSources(options.boards, options.additionalBoards)
   const day = collectionDay(options.day, options.trigger)
   const claim = await claimRun(db, day, options.trigger)
   if (typeof claim === 'string') return claim
 
   let passed = 0
   try {
-    for (const { token, company } of boards) {
-      const result = await fetchGreenhouseBoard(token, options.request)
-      await recordBoard(db, claim, result, company)
+    for (const { provider, token, company } of boards) {
+      const result = await adapters[provider](token, options.request)
+      await recordBoard(db, claim, result, provider, company)
       if ('jobs' in result) passed++
     }
     const status = passed === boards.length ? 'success' : passed > 0 ? 'partial' : 'failed'

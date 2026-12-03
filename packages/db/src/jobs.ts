@@ -3,6 +3,10 @@ import { database } from './client.ts'
 import { collectionRun, job, jobSnapshot } from './schema.ts'
 
 const latest = and(eq(job.id, jobSnapshot.jobId), eq(job.revision, jobSnapshot.revision))
+// Pre-Phase 2B Greenhouse snapshots store a geographic band rather than
+// a composite score. Keep their relative order without rewriting history.
+const postingOrder = sql<number>`case when ${job.provider} = 'greenhouse'
+  then ${jobSnapshot.priority} * 100 + 40 else ${jobSnapshot.priority} end`
 
 export async function jobsOverview() {
   const db = database()
@@ -17,7 +21,7 @@ export async function jobsOverview() {
       id: job.id, title: jobSnapshot.title, company: jobSnapshot.company,
       location: jobSnapshot.location, url: jobSnapshot.url, firstSeenAt: job.firstSeenAt,
     }).from(job).innerJoin(jobSnapshot, latest).where(gte(job.firstSeenAt, sql`now() - interval '14 days'`))
-      .orderBy(jobSnapshot.priority, desc(job.firstSeenAt), job.id)
+      .orderBy(postingOrder, desc(job.firstSeenAt), job.id)
       .limit(30),
   ])
   return { run, lastSuccess: success?.at, jobs }
@@ -25,7 +29,7 @@ export async function jobsOverview() {
 
 export async function jobDetails(id: string) {
   const [record] = await database().select({
-    title: jobSnapshot.title, company: jobSnapshot.company, location: jobSnapshot.location,
+    title: jobSnapshot.title, company: jobSnapshot.company, location: jobSnapshot.location, provider: job.provider,
     url: jobSnapshot.url, jd: jobSnapshot.jd, capturedAt: jobSnapshot.capturedAt,
   }).from(job).innerJoin(jobSnapshot, latest).where(eq(job.id, id)).limit(1)
   return record

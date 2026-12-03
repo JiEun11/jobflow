@@ -54,3 +54,22 @@ Assumptions for one owner and up to five small boards: 100 dynamic requests/day,
 | GitHub Actions | ~60–120 runner minutes for 30 runs at 2–4 minutes, plus reruns; no uploaded artifacts | Standard runners free in public repositories |
 
 Monitor Vercel Usage, Neon project Usage, and GitHub Actions run durations. Check after the manual pilot and the first scheduled run, then weekly. Review usage at 70% of any quota and pause collection before reaching it. Leave both provider accounts on their free tiers and keep AI and cloud PDF storage off. [Vercel limits](https://vercel.com/docs/limits) · [Neon pricing](https://neon.com/pricing) · [GitHub Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage)
+
+## Phase 2B adapter rollout
+
+Leave `JOBFLOW_GREENHOUSE_BOARDS` and both Collector enable variables at their existing production values. An unset `JOBFLOW_ADDITIONAL_BOARDS` keeps the existing Greenhouse-only schedule with the same Seoul occurrence keys and earlier data. The optional variable accepts an array of objects with `provider`, `token`, and `company`. The two candidates selected for isolated verification are:
+
+```json
+[
+  { "provider": "lever", "token": "badge-group", "company": "Badge" },
+  { "provider": "ashby", "token": "super.com", "company": "Super.com" }
+]
+```
+
+Keep that variable unset in production until a separate scope-expansion approval. Setting it there affects both manual and scheduled dispatches. For the first live adapter pilot, use a separate test database and restricted credential with a local, explicitly approved one-shot invocation of `collect()`. Do not use a production occurrence key for verification. The collector validates the production workflow's pooled credentials separately.
+
+There is no schema deployment. Existing Greenhouse result rows retain their original board token. Lever and Ashby attempt results use `provider:board` in the existing board field. Job identity remains provider, board, and external ID, and comparable revisions keep using the existing snapshot transaction. New provider priorities favor Vancouver, Metro Vancouver, then Canada remote, followed by other Canada locations. Within a location they favor experience and technology evidence. Only explicit text can populate authorization and sponsorship signals. Production ranking and older Greenhouse snapshot rows remain compatible.
+
+All sources share a maximum of five boards per run, three HTTP requests per board including retries and pagination, a 10s request timeout, and a cumulative 2 MiB of successful response bodies per board. Lever uses pages of 100 and records a board failure if the budget runs out before the last page is known. Ashby accepts only entries marked listed and uses their posting UUID from the public job URL. A failed board does not persist an incomplete inventory. Existing successful results and immutable snapshots survive a partial attempt. Review the PR CI result, verify the next Greenhouse-only schedule, run the isolated pilot, and review per-board failures, matches, request counts, DB use, and links before approving scope expansion.
+
+[Lever Postings API](https://github.com/lever/postings-api) · [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)

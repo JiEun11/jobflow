@@ -4,7 +4,9 @@
   "type": "module",
   "exports": {
     "./profile": "./src/profile.ts",
-    "./greenhouse": "./src/greenhouse.ts"
+    "./greenhouse": "./src/greenhouse.ts",
+    "./posting": "./src/posting.ts",
+    "./public-postings": "./src/public-postings.ts"
   },
   "dependencies": {
     "zod": "4.6.7"
