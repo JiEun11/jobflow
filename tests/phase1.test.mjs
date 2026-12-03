@@ -404,6 +404,45 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       }
     })
 
+    await t.test('provider-specific identities and board failures share safe replay and snapshots', async () => {
+      const connection = connectDatabase(env.DATABASE_URL.replace('jobflow_test@', 'jobflow_collector@'), 1)
+      const externalId = 'c0d9fcbe-3311-4c20-b9fa-000000000004'
+      const scope = { boards: '', trigger: 'manual', day: '2020-01-04', additionalBoards: JSON.stringify([
+        { provider: 'lever', token: 'shared', company: 'Lever Fixture' },
+        { provider: 'ashby', token: 'shared', company: 'Ashby Fixture' },
+      ]) }
+      const fixture = (change, fail) => async (url) => {
+        const endpoint = new URL(url)
+        if (endpoint.hostname === 'api.lever.co') return Response.json([{
+          id: externalId, text: 'Full Stack Engineer', categories: { location: 'Vancouver, BC' },
+          descriptionPlain: change ? 'Updated JD' : 'Original JD',
+          applyUrl: 'https://jobs.lever.co/shared/' + externalId + '/apply',
+        }])
+        assert.equal(endpoint.hostname, 'api.ashbyhq.com')
+        if (fail) return new Response(null, { status: 404 })
+        return Response.json({ jobs: [{
+          title: 'Senior Full Stack Engineer', location: 'Remote Canada', isListed: true,
+          descriptionPlain: 'Same external ID on another provider',
+          jobUrl: 'https://jobs.ashbyhq.com/shared/' + externalId,
+          applyUrl: 'https://jobs.ashbyhq.com/shared/' + externalId + '/application',
+        }] })
+      }
+      try {
+        assert.equal(await collect(connection.db, { ...scope, request: fixture(false, true) }), 'partial')
+        assert.equal(sql("select error from jobflow_collection.board_result where board = 'ashby:shared'"), 'board_rejected')
+        assert.equal(await collect(connection.db, { ...scope, request: fixture(true, false) }), 'success')
+        assert.equal(sql("select count(*) from jobflow_collection.job where board = 'shared'"), '2')
+        assert.equal(sql("select count(*) from jobflow_collection.job_snapshot s join jobflow_collection.job j on j.id=s.job_id where board = 'shared'"), '3')
+        assert.equal(sql("select string_agg(board, ',' order by board) from jobflow_collection.board_result where day = '2020-01-04' and attempt = 2"),
+          'ashby:shared,lever:shared')
+        assert.equal(await collect(connection.db, { ...scope,
+          request: async () => { assert.fail('successful occurrence must not fetch again') },
+        }), 'already_collected')
+      } finally {
+        await connection.pool.end()
+      }
+    })
+
     await t.test('restricted web role serves protected collected jobs and keeps PDF unavailable', async () => {
       await stop(app)
       await startApp({ DATABASE_URL: env.DATABASE_URL.replace('jobflow_test@', 'jobflow_web@'), JOBFLOW_DISABLE_PDF: '1' })

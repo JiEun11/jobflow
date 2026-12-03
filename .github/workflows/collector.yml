@@ -37,10 +37,11 @@ jobs:
         run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
           pnpm install --frozen-lockfile --ignore-scripts
-      - name: Collect approved Greenhouse boards
+      - name: Collect approved boards
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JOBFLOW_COLLECTOR_ENABLED: ${{ vars.JOBFLOW_COLLECTOR_ENABLED }}
+          JOBFLOW_ADDITIONAL_BOARDS: ${{ vars.JOBFLOW_ADDITIONAL_BOARDS }}
           JOBFLOW_GREENHOUSE_BOARDS: ${{ vars.JOBFLOW_GREENHOUSE_BOARDS }}
           JOBFLOW_COLLECTION_TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
           JOBFLOW_COLLECTION_DATE: ${{ inputs.seoul_date }}

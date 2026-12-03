@@ -1,0 +1,73 @@
+import type { NormalizedJob } from '@jobflow/core/posting'
+
+const maxBytes = 2 * 1024 * 1024
+const maxAttempts = 3
+const timeout = 10_000
+const maxRetryWait = 10_000
+
+type Failure = 'timeout' | 'network' | 'rate_limit' | 'provider_error' | 'invalid_response' | 'board_rejected' | 'request_budget'
+export type BoardResult = { board: string; attempts: number } & (
+  { jobs: NormalizedJob[] } | { error: Failure }
+)
+
+type RequestBudget = { attempts: number; bytes: number }
+export const boardBudget = (): RequestBudget => ({ attempts: 0, bytes: maxBytes })
+const pauseRequest = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+
+async function readPayload(response: Response, budget: RequestBudget) {
+  if (!response.body) return null
+  if (Number(response.headers.get('content-length')) > budget.bytes) {
+    void response.body.cancel().catch(() => {})
+    return null
+  }
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let bytes = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > budget.bytes) {
+        void reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(Buffer.from(value))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  budget.bytes -= bytes
+  try { return { data: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown } }
+  catch { return null }
+}
+
+function retryDelay(value: string | null, attempt: number) {
+  if (value === null) return 250 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250)
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isFinite(delay) ? Math.max(delay, 0) : 250 * 2 ** (attempt - 1)
+}
+
+export async function requestBoardJson(url: string, budget: RequestBudget, request = fetch,
+  pause = pauseRequest): Promise<{ data: unknown } | { error: Failure }> {
+  while (budget.attempts < maxAttempts) {
+    budget.attempts++
+    const signal = AbortSignal.timeout(timeout)
+    let error: Failure
+    let delay: string | null = null
+    try {
+      const response = await request(url, { signal, redirect: 'error', headers: { Accept: 'application/json' } })
+      if (response.ok) return await readPayload(response, budget) ?? { error: 'invalid_response' }
+      void response.body?.cancel().catch(() => {})
+      if (response.status !== 429 && response.status < 500) return { error: 'board_rejected' }
+      error = response.status === 429 ? 'rate_limit' : 'provider_error'
+      delay = response.headers.get('retry-after')
+    } catch {
+      error = signal.aborted ? 'timeout' : 'network'
+    }
+    const wait = retryDelay(delay, budget.attempts)
+    if (budget.attempts === maxAttempts || wait > maxRetryWait) return { error }
+    await pause(wait)
+  }
+  return { error: 'request_budget' }
+}
