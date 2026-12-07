@@ -9,7 +9,8 @@ async function run() {
   const { db, pool } = connectDatabase(neonConnectionString(process.env.DATABASE_URL, 'pooled', 'jobflow_collector'), 1)
   try {
     const result = await collect(db, {
-      boards: process.env.JOBFLOW_GREENHOUSE_BOARDS ?? '', trigger, day: process.env.JOBFLOW_COLLECTION_DATE,
+      boards: process.env.JOBFLOW_GREENHOUSE_BOARDS ?? '',
+      additionalBoards: process.env.JOBFLOW_ADDITIONAL_BOARDS, trigger, day: process.env.JOBFLOW_COLLECTION_DATE,
     })
     console.log('Collection status: ' + result)
     if (result !== 'success' && result !== 'already_collected') process.exitCode = 1
