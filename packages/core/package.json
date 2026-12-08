@@ -5,6 +5,7 @@
   "exports": {
     "./profile": "./src/profile.ts",
     "./greenhouse": "./src/greenhouse.ts",
+    "./job-match": "./src/job-match.ts",
     "./posting": "./src/posting.ts",
     "./public-postings": "./src/public-postings.ts"
   },

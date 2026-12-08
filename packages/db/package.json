@@ -8,6 +8,7 @@
     "./profile": "./src/profile.ts",
     "./resumes": "./src/resumes.ts",
     "./neon": "./src/neon.ts",
+    "./job-matches": "./src/job-matches.ts",
     "./jobs": "./src/jobs.ts"
   },
   "scripts": {

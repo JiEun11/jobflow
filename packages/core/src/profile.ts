@@ -38,6 +38,9 @@ export const profileSchema = z.object({
     country: required,
     priorityLocation: short,
     roles: z.array(required).min(1).max(12),
+    workMode: z.enum(['remote', 'hybrid', 'onsite', 'any']).optional(),
+    canadaWorkAuthorization: z.enum(['authorized', 'not-authorized']).optional(),
+    sponsorship: z.enum(['needed', 'not-needed']).optional(),
     collectionTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     timezone: required.refine((value) => {
       try { new Intl.DateTimeFormat('en', { timeZone: value }); return true }

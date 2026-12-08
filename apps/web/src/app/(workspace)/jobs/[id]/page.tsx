@@ -2,15 +2,18 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { jobDetails } from '@jobflow/db/jobs'
 import { postingSignals } from '@jobflow/core/posting'
+import { matchState } from '@jobflow/db/job-matches'
+import { AnalyzeButton } from '../../../../features/jobs/analyze-button'
 import { localDate } from '../../../../features/format'
 import { pageOwner } from '../../../../server/page-owner'
 
 export default async function JobDetail({ params }: { params: Promise<{ id: string }> }) {
-  await pageOwner()
+  const owner = await pageOwner()
   const { id } = await params
   if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id)) notFound()
   const job = await jobDetails(id)
   if (!job) notFound()
+  const { latest, profileRevision, stale } = await matchState(owner, id, job.revision)
   const signals = postingSignals(job.title, job.jd)
   return <article className="panel grid gap-4">
     <Link className="text-link w-fit" href="/#jobs">Back to jobs</Link>
@@ -31,6 +34,32 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
       <div><dt className="inline font-medium">Visa sponsorship </dt>
         <dd className="inline">{signals.sponsorship.replace('_', ' ')}</dd></div>
     </dl>
+    <section aria-labelledby="match-title" className="grid gap-3 rounded-xl border border-line p-4">
+      <h2 id="match-title">Career match</h2>
+      {latest && <>
+        <p className="font-medium">{stale ? 'Stale analysis' : {
+          priority: 'Priority application', review: 'Review needed', low: 'Lower priority',
+        }[latest.result.priority]}</p>
+        <p className="text-sm text-muted">JD revision {latest.jobRevision} · Profile revision {latest.profileRevision}
+          {' · '}{localDate(latest.createdAt.toISOString())}</p>
+        {stale && <p>The JD, profile, or matching rules changed. The evidence below is from the saved analysis.</p>}
+        <ul className="grid gap-3">
+          {latest.result.findings.map((finding) => <li key={finding.label} className="border-t border-line pt-2">
+            <strong>{finding.label} · {finding.status}</strong>
+            <p className="text-sm">{finding.explanation}</p>
+            {finding.evidence.length > 0 && <ul className="text-sm text-muted">
+              {finding.evidence.map(({ source, field, excerpt, entryId }, i) => <li key={i} className="break-words">
+                {source === 'profile' ? <Link className="text-link" href={'/profile?version=' + latest.profileRevision}
+                  title={entryId ? 'Profile entry ' + entryId : undefined}>Profile</Link> : 'JD'}
+                {' · '}{field}{' — '}{excerpt}
+              </li>)}
+            </ul>}
+          </li>)}
+        </ul>
+      </>}
+      {profileRevision === null ? <p><Link href="/profile" className="text-link">Save or restore a Career Profile</Link> to analyze this job.</p> :
+        (!latest || stale) && <AnalyzeButton jobId={id} jobRevision={job.revision} profileRevision={profileRevision} />}
+    </section>
     <h2>Job description</h2>
     <p className="whitespace-pre-wrap break-words">{job.jd}</p>
   </article>

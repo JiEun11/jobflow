@@ -16,6 +16,16 @@ function Field({ label, value, change, required = false, type = 'text', limit = 
     required={required} maxLength={limit} /></label>
 }
 
+function Preference<T extends string>({ label, value, options, change }: {
+  label: string; value?: T; options: readonly (readonly [T, string])[]; change: (value?: T) => void
+}) {
+  return <label>{label}<select value={value ?? ''} onChange={(event) =>
+    change(options.find(([key]) => key === event.target.value)?.[0])}>
+    <option value="">Not specified</option>
+    {options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+  </select></label>
+}
+
 function Notes({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
   return <label>{label}<textarea value={value} maxLength={2000} onChange={(event) => change(event.target.value)} /></label>
 }
@@ -164,7 +174,7 @@ export function Editor({ initial, revision, archived, versions, readOnly }:
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Company" value={row.company} required change={(company) => update({ company })} />
                 <Field label="Job title" value={row.title} required change={(title) => update({ title })} />
-                <Field label="Period" value={row.period} change={(period) => update({ period })} />
+                <Field label="Period (e.g. 2021-03 to 2024-11)" value={row.period} change={(period) => update({ period })} />
               </div>
               <Notes label="Responsibilities" value={row.description} change={(description) => update({ description })} />
               <Links entry={row} skills={draft.skills} change={update} />
@@ -203,6 +213,15 @@ export function Editor({ initial, revision, archived, versions, readOnly }:
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Country" value={preferences.country} required change={(country) => change('preferences', { ...preferences, country })} />
             <Field label="Priority location" value={preferences.priorityLocation} change={(priorityLocation) => change('preferences', { ...preferences, priorityLocation })} />
+            <Preference label="Preferred work arrangement" value={preferences.workMode}
+              options={[[ 'remote', 'Remote' ], [ 'hybrid', 'Hybrid' ], [ 'onsite', 'On-site' ], [ 'any', 'Any arrangement' ]] as const}
+              change={(workMode) => change('preferences', { ...preferences, workMode })} />
+            <Preference label="Canadian work authorization (self-reported)" value={preferences.canadaWorkAuthorization}
+              options={[[ 'authorized', 'Authorized' ], [ 'not-authorized', 'Not authorized' ]] as const}
+              change={(canadaWorkAuthorization) => change('preferences', { ...preferences, canadaWorkAuthorization })} />
+            <Preference label="Visa sponsorship (self-reported)" value={preferences.sponsorship}
+              options={[[ 'needed', 'Needed' ], [ 'not-needed', 'Not needed' ]] as const}
+              change={(sponsorship) => change('preferences', { ...preferences, sponsorship })} />
             <Field label="Target roles (comma-separated)" value={roles} required limit={2400} change={setRoles} />
             <Field label="Planned collection time" type="time" value={preferences.collectionTime} required change={(collectionTime) => change('preferences', { ...preferences, collectionTime })} />
             <Field label="Time zone (e.g. Asia/Seoul)" value={preferences.timezone} required change={(timezone) => change('preferences', { ...preferences, timezone })} />

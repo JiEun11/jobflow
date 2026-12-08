@@ -127,10 +127,12 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
     const migrate = () => execFileSync(process.execPath, ['src/migrate.ts'], { cwd: db, env, encoding: 'utf8' })
     const baseline = join(temp, 'phase1-migrations')
     const journal = JSON.parse(await readFile(join(db, 'migrations/meta/_journal.json'), 'utf8'))
-    const first = journal.entries[0]
+    const previous = journal.entries.slice(0, 2)
     await mkdir(join(baseline, 'meta'), { recursive: true })
-    await copyFile(join(db, 'migrations', first.tag + '.sql'), join(baseline, first.tag + '.sql'))
-    await writeFile(join(baseline, 'meta/_journal.json'), JSON.stringify({ ...journal, entries: [first] }))
+    for (const migration of previous) {
+      await copyFile(join(db, 'migrations', migration.tag + '.sql'), join(baseline, migration.tag + '.sql'))
+    }
+    await writeFile(join(baseline, 'meta/_journal.json'), JSON.stringify({ ...journal, entries: previous }))
     const admin = connectDatabase(env.DATABASE_URL)
     try {
       await applyMigrations(admin.db, { migrationsFolder: baseline })
@@ -458,6 +460,32 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       assert.match(await (await expectStatus(await request('/', { session }), 200)).text(), /Fixture Studio/)
       assert.match(await (await expectStatus(await request(path, { session }), 200)).text(), /First JD/)
       assert.match(await (await expectStatus(await request('/', { session }), 200)).text(), /PDF storage is unavailable/)
+      const endpoint = '/api/jobs/' + id + '/match'
+      const version = await (await request('/api/profile', { session })).json()
+      const jobRevision = Number(sql("select revision from jobflow_collection.job where board = 'fixture'"))
+      const revisions = { jobRevision, profileRevision: version.profile.revision }
+      const analyze = (input = revisions) => request(endpoint, { method: 'POST', session, json: input })
+      await expectStatus(await request(endpoint, { method: 'POST', json: revisions }), 401)
+      await expectStatus(await analyze({ ...revisions, profileRevision: 999 }), 409)
+      await expectStatus(await analyze(), 200)
+      await expectStatus(await analyze(), 200)
+      assert.equal(sql('select count(*) from public.job_match'), '1')
+      assert.throws(() => sql('select * from public.job_match', 'jobflow_collector'), /permission denied/)
+      assert.throws(() => sql('update public.job_match set rule_version = 2', 'jobflow_web'), /permission denied/)
+      assert.match(await (await request(path, { session })).text(), /Career match/)
+      assert.doesNotMatch(await (await request(path, { session })).text(), /Stale analysis/)
+      await expectStatus(await request('/api/profile', { method: 'POST', session,
+        json: { kind: 'save', expectedRevision: revisions.profileRevision, profile: version.profile } }), 200)
+      assert.match(await (await request(path, { session })).text(), /Stale analysis/)
+      await expectStatus(await analyze(), 409)
+      await expectStatus(await analyze({ ...revisions, profileRevision: revisions.profileRevision + 1 }), 200)
+      assert.doesNotMatch(await (await request(path, { session })).text(), /Stale analysis/)
+      sql("insert into jobflow_collection.job_snapshot " +
+        "select job_id, revision + 1, digest, title, company, location, url, jd || ' Changed fixture.', priority, now() " +
+        "from jobflow_collection.job_snapshot where job_id = '" + id + "' and revision = " + jobRevision)
+      sql("update jobflow_collection.job set revision = revision + 1 where id = '" + id + "'")
+      assert.match(await (await request(path, { session })).text(), /Stale analysis/)
+      assert.equal(sql('select count(*) from public.job_match'), '2')
       await expectStatus(await request('/api/resumes', { session }), 404)
       await expectStatus(await upload(bytes, 'disabled.pdf', session), 404)
       await expectStatus(await request('/api/resumes/' + randomUUID(), { session }), 404)

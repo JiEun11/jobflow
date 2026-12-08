@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, date, foreignKey, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import type { JobMatch } from '@jobflow/core/job-match'
 import type { Profile } from '@jobflow/core/profile'
 
 const instant = (name: string) => timestamp(name, { withTimezone: true, precision: 3 })
@@ -152,3 +153,17 @@ export const jobSnapshot = collection.table('job_snapshot', {
   priority: integer().notNull(),
   capturedAt: instant('captured_at').notNull(),
 }, (table) => [primaryKey({ columns: [table.jobId, table.revision] })])
+
+export const jobMatch = pgTable('job_match', {
+  ownerId: text('owner_id').notNull(),
+  jobId: uuid('job_id').notNull(),
+  jobRevision: integer('job_revision').notNull(),
+  profileRevision: integer('profile_revision').notNull(),
+  ruleVersion: integer('rule_version').notNull(),
+  createdAt: instant('created_at').defaultNow().notNull(),
+  result: jsonb().$type<JobMatch>().notNull(),
+}, (table) => [
+  primaryKey({ name: 'job_match_pk', columns: [table.ownerId, table.jobId, table.jobRevision, table.profileRevision, table.ruleVersion] }),
+  foreignKey({ name: 'job_match_profile_revision_fk', columns: [table.ownerId, table.profileRevision], foreignColumns: [profileVersion.ownerId, profileVersion.revision] }),
+  foreignKey({ name: 'job_match_jd_revision_fk', columns: [table.jobId, table.jobRevision], foreignColumns: [jobSnapshot.jobId, jobSnapshot.revision] }),
+])

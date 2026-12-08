@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import type { Profile } from '@jobflow/core/profile'
 import { database } from './client.ts'
 import { owner, profileVersion } from './schema.ts'
@@ -29,7 +29,9 @@ type Change = { kind: 'save'; profile: Profile } | { kind: 'archive' } | { kind:
 
 export async function changeProfile(ownerId: string, expectedRevision: number, change: Change) {
   return database().transaction(async (tx) => {
-    const [principal] = await tx.select().from(owner).where(eq(owner.userId, ownerId)).for('update')
+    // Serialize single-owner edits without giving the web role UPDATE on owner.
+    await tx.execute(sql`select pg_advisory_xact_lock(368092585027)`)
+    const [principal] = await tx.select().from(owner).where(eq(owner.userId, ownerId))
     if (!principal) return { status: 403 as const }
     const [current] = await tx.select().from(profileVersion)
       .where(eq(profileVersion.ownerId, ownerId)).orderBy(desc(profileVersion.revision)).limit(1)
