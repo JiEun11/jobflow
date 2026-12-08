@@ -67,6 +67,7 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
       {profileRevision === null ? <p><Link href="/profile" className="text-link">Save or restore a Career Profile</Link> to analyze this job.</p> :
         (!latest || stale) && <AnalyzeButton jobId={id} jobRevision={job.revision} profileRevision={profileRevision} />}
     </section>
+    <Link href={'/jobs/' + id + '/resume'} className="text-link w-fit">Tailored resume</Link>
     <h2>Job description</h2>
     <p className="whitespace-pre-wrap break-words">{job.jd}</p>
   </article>

@@ -6,6 +6,7 @@
     "./profile": "./src/profile.ts",
     "./greenhouse": "./src/greenhouse.ts",
     "./job-match": "./src/job-match.ts",
+    "./resume-draft": "./src/resume-draft.ts",
     "./posting": "./src/posting.ts",
     "./public-postings": "./src/public-postings.ts"
   },

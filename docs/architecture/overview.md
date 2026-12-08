@@ -35,3 +35,11 @@ Add packages or infrastructure when a real vertical slice needs them. Product ou
 An authenticated owner can run deterministic matching from a job detail page. Each result references one immutable JD snapshot and one active profile revision. Profile skills, dated experience, and explicit preferences are the only owner inputs. The rules count overlapping dated months once and leave unsupported facts unresolved. Work authorization and sponsorship compare explicit posting statements with optional self-reported profile answers. The result is a review aid.
 
 One insert-only analysis record is stored per owner, job, JD revision, profile revision, and rule version. The detail page labels an older result stale when either source revision or the rule version changes. It preserves evidence for review and requires an explicit rerun against the current pair. The collector has no analysis access. After approving deployment, apply the additive migration and grant the web role SELECT and INSERT on the new table before deploying the web code. Existing owner profile records, JD snapshots, and collection workflows require no changes.
+
+## Phase 3B tailored resumes
+
+A resume is an owner-only version attached to a saved match, which pins the JD and Career Profile revisions. Ranking uses the match and the JD to order existing profile facts. The draft editor can add, remove and reorder facts from those sources. Changes to wording start in the profile and create a new revision. The draft copies selected text and source references. Private evidence notes and job text stay out of the export.
+
+Generation, edits and approvals append rows to `resume_revision`. Revisions with old sources or rules are labeled stale. Approved historical versions remain available. Approval checks that text can render as a one-page US Letter PDF using the English template's standard fonts. Downloads render existing approved versions in memory through an authenticated route.
+
+After approving deployment, apply migration `0003` and grant the web role SELECT and INSERT on `public.resume_revision` before deploying the web code. The collector has no access to resume revisions. Generated downloads operate independently of uploaded PDF storage.

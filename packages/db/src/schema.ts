@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, date, foreignKey, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 import type { JobMatch } from '@jobflow/core/job-match'
 import type { Profile } from '@jobflow/core/profile'
+import type { ResumeFact } from '@jobflow/core/resume-draft'
+
 
 const instant = (name: string) => timestamp(name, { withTimezone: true, precision: 3 })
 
@@ -166,4 +168,23 @@ export const jobMatch = pgTable('job_match', {
   primaryKey({ name: 'job_match_pk', columns: [table.ownerId, table.jobId, table.jobRevision, table.profileRevision, table.ruleVersion] }),
   foreignKey({ name: 'job_match_profile_revision_fk', columns: [table.ownerId, table.profileRevision], foreignColumns: [profileVersion.ownerId, profileVersion.revision] }),
   foreignKey({ name: 'job_match_jd_revision_fk', columns: [table.jobId, table.jobRevision], foreignColumns: [jobSnapshot.jobId, jobSnapshot.revision] }),
+])
+
+export const resumeRevision = pgTable('resume_revision', {
+  ownerId: text('owner_id').notNull(),
+  jobId: uuid('job_id').notNull(),
+  revision: integer().notNull(),
+  jobRevision: integer('job_revision').notNull(),
+  profileRevision: integer('profile_revision').notNull(),
+  ruleVersion: integer('rule_version').notNull(),
+  template: integer().notNull(),
+  approved: boolean().notNull(),
+  facts: jsonb().$type<ResumeFact[]>().notNull(),
+  createdAt: instant('created_at').defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: 'resume_revision_pk', columns: [table.ownerId, table.jobId, table.revision] }),
+  foreignKey({ name: 'resume_revision_match_fk',
+    columns: [table.ownerId, table.jobId, table.jobRevision, table.profileRevision, table.ruleVersion],
+    foreignColumns: [jobMatch.ownerId, jobMatch.jobId, jobMatch.jobRevision, jobMatch.profileRevision, jobMatch.ruleVersion] }),
+  check('resume_revision_positive', sql`${table.revision} > 0 and ${table.template} > 0`),
 ])
