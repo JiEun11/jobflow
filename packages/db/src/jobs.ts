@@ -30,7 +30,7 @@ export async function jobsOverview() {
 export async function jobDetails(id: string) {
   const [record] = await database().select({
     title: jobSnapshot.title, company: jobSnapshot.company, location: jobSnapshot.location, provider: job.provider,
-    url: jobSnapshot.url, jd: jobSnapshot.jd, capturedAt: jobSnapshot.capturedAt,
+    url: jobSnapshot.url, jd: jobSnapshot.jd, capturedAt: jobSnapshot.capturedAt, revision: jobSnapshot.revision,
   }).from(job).innerJoin(jobSnapshot, latest).where(eq(job.id, id)).limit(1)
   return record
 }

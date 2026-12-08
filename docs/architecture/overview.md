@@ -29,3 +29,9 @@ Keep applied migrations immutable. For schema changes, verify clean installation
 - [ADR 0002](decisions/0002-durable-worker-postgresql.md) proposes the PostgreSQL-backed worker for Phase 2. [The roadmap](../planning/implementation-plan.md) defines the evidence needed before scheduled collection.
 
 Add packages or infrastructure when a real vertical slice needs them. Product outcomes and limits are defined in the [requirements](../product/requirements.md).
+
+## Phase 3A job matching
+
+An authenticated owner can run deterministic matching from a job detail page. Each result references one immutable JD snapshot and one active profile revision. Profile skills, dated experience, and explicit preferences are the only owner inputs. The rules count overlapping dated months once and leave unsupported facts unresolved. Work authorization and sponsorship compare explicit posting statements with optional self-reported profile answers. The result is a review aid.
+
+One insert-only analysis record is stored per owner, job, JD revision, profile revision, and rule version. The detail page labels an older result stale when either source revision or the rule version changes. It preserves evidence for review and requires an explicit rerun against the current pair. The collector has no analysis access. After approving deployment, apply the additive migration and grant the web role SELECT and INSERT on the new table before deploying the web code. Existing owner profile records, JD snapshots, and collection workflows require no changes.
