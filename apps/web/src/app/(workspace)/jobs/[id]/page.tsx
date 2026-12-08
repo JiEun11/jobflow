@@ -7,6 +7,12 @@ import { AnalyzeButton } from '../../../../features/jobs/analyze-button'
 import { localDate } from '../../../../features/format'
 import { pageOwner } from '../../../../server/page-owner'
 
+const statementComparison = {
+  match: 'Profile answer aligns with the posting',
+  mismatch: 'Profile answer differs from the posting',
+  unknown: 'Needs confirmation',
+}
+
 export default async function JobDetail({ params }: { params: Promise<{ id: string }> }) {
   const owner = await pageOwner()
   const { id } = await params
@@ -29,10 +35,6 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
         <dd className="inline">{signals.years === null ? 'unknown' : signals.years + ' years'}</dd></div>
       {signals.skills.length > 0 && <div><dt className="inline font-medium">Technologies mentioned </dt>
         <dd className="inline">{signals.skills.join(', ')}</dd></div>}
-      <div><dt className="inline font-medium">Canadian work authorization requirement </dt>
-        <dd className="inline">{signals.workAuthorization}</dd></div>
-      <div><dt className="inline font-medium">Visa sponsorship </dt>
-        <dd className="inline">{signals.sponsorship.replace('_', ' ')}</dd></div>
     </dl>
     <section aria-labelledby="match-title" className="grid gap-3 rounded-xl border border-line p-4">
       <h2 id="match-title">Career match</h2>
@@ -43,9 +45,14 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
         <p className="text-sm text-muted">JD revision {latest.jobRevision} · Profile revision {latest.profileRevision}
           {' · '}{localDate(latest.createdAt.toISOString())}</p>
         {stale && <p>The JD, profile, or matching rules changed. The evidence below is from the saved analysis.</p>}
+        <p className="text-sm text-muted">Work authorization and sponsorship compare self-reported answers with the
+          posting. Confirm employment eligibility and any sponsorship terms independently before relying on them.</p>
         <ul className="grid gap-3">
           {latest.result.findings.map((finding) => <li key={finding.label} className="border-t border-line pt-2">
-            <strong>{finding.label} · {finding.status}</strong>
+            <strong>{finding.label}{finding.requirement && (' · ' + finding.requirement)} · {
+              finding.label === 'Work authorization' || finding.label === 'Visa sponsorship'
+                ? statementComparison[finding.status] : finding.status
+            }</strong>
             <p className="text-sm">{finding.explanation}</p>
             {finding.evidence.length > 0 && <ul className="text-sm text-muted">
               {finding.evidence.map(({ source, field, excerpt, entryId }, i) => <li key={i} className="break-words">

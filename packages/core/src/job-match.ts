@@ -1,9 +1,10 @@
 import type { Profile } from './profile.ts'
 
-export const matchRuleVersion = 1
+export const matchRuleVersion = 2
 type Status = 'match' | 'mismatch' | 'unknown'
+type Requirement = 'required' | 'preferred' | 'mentioned'
 type Evidence = { source: 'jd' | 'profile'; field: string; excerpt: string; entryId?: string }
-type Finding = { label: string; status: Status; explanation: string; evidence: Evidence[] }
+type Finding = { label: string; status: Status; explanation: string; evidence: Evidence[]; requirement?: Requirement }
 export type JobMatch = {
   priority: 'priority' | 'review' | 'low'
   findings: Finding[]
@@ -70,19 +71,58 @@ export function experienceMonths(experiences: Profile['experiences'], asOf: stri
   return { months: months.size, used, complete: used.length > 0 && used.length === experiences.length }
 }
 
-function skillFindings(posting: Posting, lines: string[], profile: Profile): Finding[] {
+function technologyClauses(jd: string) {
+  let section: Requirement = 'mentioned'
+  const required = /\b(?:required|we require|must[- ]have|mandatory|minimum (?:qualifications|requirements))\b/i
+  const preferred = /\b(?:preferred|nice[- ]to[- ]have|bonus|desirable|a plus|optional|an asset)\b/i
+  return jd.split(/\n+/).flatMap((raw) => {
+    const line = raw.trim()
+    if (/^(?:required(?: (?:skills|qualifications|experience))?|requirements|minimum (?:qualifications|requirements)|must[- ]haves?)\s*:?$/i.test(line)) {
+      section = 'required'
+      return []
+    }
+    if (/^(?:preferred(?: (?:skills|qualifications|experience))?|nice[- ]to[- ]haves?|bonus(?: points| skills)?|optional(?: skills)?)\s*:?$/i.test(line)) {
+      section = 'preferred'
+      return []
+    }
+    if (/^[\w][\w '\u2019/-]{0,75}:$/.test(line) ||
+        /^(?:about (?:us|the (?:team|role))|(?:key )?responsibilities|what you(?:'|’)ll do|benefits|our (?:stack|technology))$/i.test(line)) {
+      section = 'mentioned'
+      return []
+    }
+    return lineParts(line).map((text) => {
+      const hasRequired = required.test(text)
+      const hasPreferred = preferred.test(text)
+      const strength: Requirement = /\b(?:or|alternatively|(?:not|never) (?:strictly )?(?:required|mandatory))\b/i.test(text) ||
+          (hasRequired && hasPreferred)
+        ? 'mentioned'
+        : hasPreferred ? 'preferred' : hasRequired ? 'required' : section
+      return { text, strength }
+    })
+  })
+}
+
+function skillFindings(posting: Posting, profile: Profile): Finding[] {
+  const clauses = technologyClauses(posting.jd)
   const findings = technologies.flatMap(([name, pattern]): Finding[] => {
-    const line = find([posting.title, ...lines], pattern)
-    if (!line) return []
-    const jd = jdFact(line === posting.title ? 'Title' : 'JD', excerpt(line, pattern))
+    const titleMention = pattern.test(posting.title)
+    const matches = clauses.filter(({ text }) => pattern.test(text))
+    const strongest = matches.find(({ strength }) => strength === 'required')
+      ?? matches.find(({ strength }) => strength === 'preferred') ?? matches[0]
+    if (!strongest && !titleMention) return []
+    const requirement = strongest?.strength ?? 'mentioned'
+    const evidence = [
+      ...(strongest ? [jdFact('JD', excerpt(strongest.text, pattern))] : []),
+      ...(titleMention ? [jdFact('Title', excerpt(posting.title, pattern))] : []),
+    ]
     const skill = profile.skills.find(({ name: label }) => {
       const match = pattern.exec(label.trim())
       return match?.[0].length === label.trim().length
     })
-    if (!skill) return [unknown(name, 'This technology is mentioned in the JD and is not listed in the saved profile.', [jd])]
+    if (!skill) return [{ ...unknown(name, 'The saved profile does not list this technology.', evidence), requirement }]
     const linked = profile.experiences.find((entry) => entry.skillIds.includes(skill.id))
-    return [{ label: name, status: 'match', explanation: 'This technology is recorded in the saved profile.',
-      evidence: [jd, profileFact('Skill', skill.name, skill.id),
+    return [{ label: name, requirement, status: 'match', explanation: 'This technology is recorded in the saved profile.',
+      evidence: [...evidence, profileFact('Skill', skill.name, skill.id),
         ...(linked ? [profileFact('Linked experience', linked.title + ' · ' + linked.period, linked.id)] : [])] }]
   })
   return findings.length ? findings : [unknown('Technology', 'No technology in the supported catalog was identified.')]
@@ -173,13 +213,16 @@ function logistics(posting: Posting, lines: string[], profile: Profile): Finding
 
 export function analyzeJob(posting: Posting, profile: Profile, asOf: string): JobMatch {
   const lines = lineParts(posting.jd)
-  const skills = skillFindings(posting, lines, profile)
+  const skills = skillFindings(posting, profile)
   const years = yearsFinding(lines, profile, asOf)
   const location = locationFinding(posting.location, lines, profile)
   const other = logistics(posting, lines, profile)
   const findings = [...skills, years, location, ...other]
+  const requiredSkills = skills.filter(({ requirement }) => requirement === 'required')
+  const roleSkillMatch = requiredSkills.length > 0 || skills.some(({ status, evidence }) =>
+    status === 'match' && evidence.some(({ field }) => field === 'Title'))
   const priority = findings.some(({ status }) => status === 'mismatch') ? 'low'
-    : skills.every(({ status }) => status === 'match') && years.status === 'match' && location.status === 'match' &&
+    : roleSkillMatch && requiredSkills.every(({ status }) => status === 'match') && years.status === 'match' && location.status === 'match' &&
       !other.some(({ status, evidence }) => status === 'unknown' && evidence.length > 0) &&
       !(profile.preferences.sponsorship === 'needed' && other[2].status === 'unknown')
       ? 'priority' : 'review'

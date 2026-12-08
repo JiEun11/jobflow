@@ -45,6 +45,35 @@ test('distinguishes Vancouver BC, Washington, Remote Canada, and unspecified rem
   assert.equal(finding(analyzeJob({ ...job, location: 'Toronto, ON (hybrid)' }, profile, asOf), 'Work arrangement').status, 'mismatch')
 })
 
+test('only clear required skills affect priority and stronger evidence wins', () => {
+  const posting = { ...job, jd: [
+    job.jd,
+    'Required qualifications',
+    '- React',
+    '- TypeScript is a plus.',
+    'Preferred skills:',
+    '- Node.js.',
+    'About the team:',
+    'We also use AWS.',
+  ].join('\n') }
+  const result = analyzeJob(posting, profile, asOf)
+  assert.equal(result.priority, 'priority')
+  assert.equal(finding(result, 'React').requirement, 'required')
+  assert.equal(finding(result, 'TypeScript').requirement, 'preferred')
+  assert.equal(finding(result, 'Node.js').requirement, 'preferred')
+  assert.equal(finding(result, 'AWS').requirement, 'mentioned')
+  const required = analyzeJob({ ...posting, jd: posting.jd + '\nTypeScript is required.' }, profile, asOf)
+  assert.equal(required.priority, 'review')
+  assert.equal(finding(required, 'TypeScript').requirement, 'required')
+  assert.ok(finding(required, 'TypeScript').evidence.some(({ excerpt }) => excerpt.includes('TypeScript is required')))
+  const mixed = analyzeJob({ ...job, jd: job.jd + '\nTypeScript required and Node.js preferred.' }, profile, asOf)
+  assert.equal(mixed.priority, 'priority')
+  assert.equal(finding(mixed, 'TypeScript').requirement, 'mentioned')
+  const alternatives = analyzeJob({ ...job, jd: job.jd + '\nRequired skills:\nReact or TypeScript.' }, profile, asOf)
+  assert.equal(alternatives.priority, 'priority')
+  assert.equal(finding(alternatives, 'TypeScript').requirement, 'mentioned')
+})
+
 test('requires JD and owner evidence for authorization and sponsorship judgments', () => {
   const posting = { ...job, jd: 'Must be legally authorized to work in Canada. Visa sponsorship is not available.' }
   const absent = analyzeJob(posting, profile, asOf)
