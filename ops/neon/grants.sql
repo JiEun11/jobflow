@@ -5,7 +5,8 @@ BEGIN;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO jobflow_web;
 GRANT SELECT ON public.owner, public.auth_user, public.auth_account TO jobflow_web;
-GRANT SELECT, INSERT ON public.profile_version, public.job_match TO jobflow_web;
+GRANT SELECT, INSERT ON public.profile_version, public.job_match, public.resume_revision TO jobflow_web;
+GRANT SELECT, INSERT, DELETE ON public.master_resume, public.resume_asset TO jobflow_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.auth_session, public.auth_rate_limit TO jobflow_web;
 
 GRANT USAGE ON SCHEMA jobflow_collection TO jobflow_web, jobflow_collector;

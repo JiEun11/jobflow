@@ -9,6 +9,8 @@ export default function Workspace({ children }: { children: React.ReactNode }) {
         <nav aria-label="Workspace" className="order-3 flex w-full flex-wrap gap-x-5 gap-y-2 lg:order-none lg:grid lg:my-6">
           <Link className="text-link" href="/">Today</Link>
           <Link className="text-link" href="/profile">Career profile</Link>
+          <Link className="text-link" href="/master-resume">Master Resume</Link>
+
         </nav>
         <LogoutButton />
       </div>
