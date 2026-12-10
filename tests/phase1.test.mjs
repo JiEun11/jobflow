@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
@@ -10,6 +10,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
+import { syntheticMasterPdf, syntheticDocx } from './fixtures/master-resume.mjs'
 import { connectDatabase } from '../packages/db/src/client.ts'
 import { collect } from '../packages/db/src/collector.ts'
 
@@ -53,6 +54,7 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
   const env = {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
+    JOBFLOW_RESUME_FILE_KEY: randomBytes(32).toString('base64'),
     DATABASE_URL: 'postgresql://jobflow_test@localhost/postgres?host=' + encodeURIComponent(socket),
     BETTER_AUTH_SECRET: randomBytes(48).toString('hex'),
     JOBFLOW_APP_URL: origin,
@@ -127,7 +129,7 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
     const migrate = () => execFileSync(process.execPath, ['src/migrate.ts'], { cwd: db, env, encoding: 'utf8' })
     const baseline = join(temp, 'previous-migrations')
     const journal = JSON.parse(await readFile(join(db, 'migrations/meta/_journal.json'), 'utf8'))
-    const previous = journal.entries.slice(0, 3)
+    const previous = journal.entries.slice(0, 4)
     await mkdir(join(baseline, 'meta'), { recursive: true })
     for (const migration of previous) {
       await copyFile(join(db, 'migrations', migration.tag + '.sql'), join(baseline, migration.tag + '.sql'))
@@ -460,6 +462,11 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       assert.match(await (await expectStatus(await request('/', { session }), 200)).text(), /Fixture Studio/)
       assert.match(await (await expectStatus(await request(path, { session }), 200)).text(), /First JD/)
       assert.match(await (await expectStatus(await request('/', { session }), 200)).text(), /PDF storage is unavailable/)
+      sql("insert into jobflow_collection.job_snapshot " +
+        "select s.job_id,s.revision+1,s.digest,'Full Stack React Engineer',s.company,s.location,s.url,s.jd,s.priority,now() " +
+        "from jobflow_collection.job_snapshot s join jobflow_collection.job j on j.id=s.job_id and j.revision=s.revision " +
+        "where j.id='" + id + "'")
+      sql("update jobflow_collection.job set revision=revision+1 where id='" + id + "'")
       const endpoint = '/api/jobs/' + id + '/match'
       const version = await (await request('/api/profile', { session })).json()
       const jobRevision = Number(sql("select revision from jobflow_collection.job where board = 'fixture'"))
@@ -481,74 +488,136 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       const resumePage = path + '/resume'
       const resumeApi = '/api/jobs/' + id + '/resume'
       const action = (data, currentSession = session) => request(resumeApi, { method: 'POST', session: currentSession, json: data })
-      const generate = { action: 'generate', expected: 0, ...revisions }
+      const masterApi = '/api/master-resumes'
+      const masterPdf = await syntheticMasterPdf()
+      const docx = syntheticDocx()
+      const register = (pdf = masterPdf, companion, currentSession = session) => {
+        const body = new FormData()
+        body.set('pdf', new Blob([pdf], { type: 'application/pdf' }), 'synthetic.pdf')
+        if (companion) body.set('docx', new Blob([companion]), 'synthetic.docx')
+        return request(masterApi, { method: 'POST', session: currentSession, body })
+      }
+      const initialAssets = Number(sql('select count(*) from public.resume_asset'))
+      await expectStatus(await register(masterPdf, docx, null), 401)
+      await expectStatus(await register(Buffer.from('%PDF-1.7\n%%EOF')), 415)
+      await expectStatus(await register(masterPdf, Buffer.from([1])), 415)
+      await expectStatus(await register(Buffer.alloc(2 * 1024 * 1024 + 1)), 413)
+      await expectStatus(await register(await syntheticMasterPdf({ pages: 2 })), 422)
+      assert.equal(Number(sql('select count(*) from public.resume_asset')), initialAssets)
+      const { revision: masterRevision } = await (await expectStatus(await register(masterPdf, docx), 201)).json()
+      const masterPath = masterApi + '/' + masterRevision
+      const sha = createHash('sha256').update(masterPdf).digest('hex')
+      assert.equal(sql("select digest from public.resume_asset where format='pdf'"), sha)
+      assert.equal(sql("select count(*) from public.resume_asset where substring(ciphertext for 4) = convert_to('%PDF','UTF8')"), '0')
+      assert.throws(() => sql('select ciphertext from public.resume_asset', 'jobflow_collector'), /permission denied/)
+      await expectStatus(await request(masterPath + '/pdf'), 401)
+      const downloadMaster = await expectStatus(await request(masterPath + '/pdf', { session }), 200)
+      assert.equal(downloadMaster.headers.get('cache-control'), 'private, no-store')
+      assert.deepEqual(Buffer.from(await downloadMaster.arrayBuffer()), Buffer.from(masterPdf))
+      assert.deepEqual(Buffer.from(await (await expectStatus(await request(masterPath + '/docx', { session }), 200)).arrayBuffer()), docx)
+      sql("update public.resume_asset set ciphertext=set_byte(ciphertext,0,get_byte(ciphertext,0)#1) where digest='" + sha + "'")
+      try {
+        await expectStatus(await request(masterPath + '/pdf', { session }), 422)
+      } finally {
+        sql("update public.resume_asset set ciphertext=set_byte(ciphertext,0,get_byte(ciphertext,0)#1) where digest='" + sha + "'")
+      }
+      const quotaDigest = 'f'.repeat(64)
+      sql("insert into public.resume_asset (owner_id,id,format,size,digest,ciphertext) " +
+        "select user_id,gen_random_uuid(),'pdf',size,'" + quotaDigest + "',decode(repeat('00',size+28),'hex') " +
+        "from public.owner cross join (select 2097152 as size from generate_series(1,12) union all select 1048576) q")
+      try {
+        await expectStatus(await register(), 413)
+        assert.equal(sql('select count(*) from public.master_resume'), '1')
+      } finally {
+        sql("delete from public.resume_asset where digest='" + quotaDigest + "'")
+      }
+      assert.match(await (await expectStatus(await request('/master-resume', { session }), 200)).text(), /Master Resume/)
+      const generate = { action: 'generate', expected: 0, masterRevision, ...revisions }
       assert.equal((await expectStatus(await request(resumePage), 307)).headers.get('location'), '/login')
       await expectStatus(await action(generate, null), 401)
       await expectStatus(await action({ ...generate, jobRevision: 999 }), 409)
       const parallel = await Promise.all([action(generate), action(generate)])
       assert.deepEqual(parallel.map((response) => response.status).sort(), [201, 409])
-      assert.match(await (await expectStatus(await request(resumePage, { session }), 200)).text(), /Edit draft/)
+      const draft = await (await expectStatus(await request(resumePage, { session }), 200)).text()
+      for (const content of ['Review changes', 'Original', 'Proposed', 'Lead with the existing sentence', 'Profile']) assert.ok(draft.includes(content), content)
       await expectStatus(await request(resumeApi + '/1', { session }), 404)
-      await expectStatus(await action({ action: 'save', expected: 1, ids: ['personal.name', 'invented-skill'] }), 400)
-      const skillId = 'skill.' + version.profile.skills[0].id
-      const selected = { ids: ['personal.name', skillId] }
-      await expectStatus(await action({ action: 'save', expected: 1, ...selected }), 201)
+      await expectStatus(await action({ action: 'review', expected: 1, accepted: ['skills'] }), 400)
+      await expectStatus(await action({ action: 'approve', expected: 1 }), 409)
+      await expectStatus(await action({ action: 'review', expected: 1, accepted: [] }), 201)
+      await expectStatus(await action({ action: 'approve', expected: 2 }), 201)
+      const unchanged = await expectStatus(await request(resumeApi + '/3', { session }), 200)
+      assert.equal(unchanged.headers.get('content-disposition'), 'attachment; filename="resume.pdf"')
+      assert.deepEqual(Buffer.from(await unchanged.arrayBuffer()), Buffer.from(masterPdf))
+      assert.equal(Number(sql('select count(*) from public.resume_asset')), initialAssets + 2)
+      await expectStatus(await action({ ...generate, expected: 3 }), 201)
+
       const browser = await chromium.launch()
       try {
         const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
-        const pairs = session.split('; ').map((pair) => {
+        await context.addCookies(session.split('; ').map((pair) => {
           const delimiter = pair.indexOf('=')
           return { name: pair.slice(0, delimiter), value: pair.slice(delimiter + 1), url: origin }
-        })
-        await context.addCookies(pairs)
+        }))
         const page = await context.newPage()
-        await page.goto(origin + resumePage + '?version=2')
-        await page.getByRole('heading', { name: 'Edit draft' }).waitFor()
-        assert.equal(await page.evaluate(() =>
-          document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
-        await page.getByRole('button', { name: 'Approve for PDF' }).click()
-        await page.getByRole('paragraph').filter({ hasText: /^Version 3 · Approved$/ }).waitFor({ timeout: 10000 })
-        assert.equal(await page.getByRole('link', { name: 'Download approved PDF' }).getAttribute('href'), resumeApi + '/3')
+        await page.goto(origin + resumePage + '?version=4')
+        await page.getByRole('heading', { name: 'Review changes' }).waitFor()
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
+        await page.getByRole('checkbox', { name: 'Accept this change' }).check()
+        await page.getByRole('button', { name: 'Save review' }).click()
+        await page.getByRole('button', { name: 'Upload and approve final PDF' }).waitFor({ timeout: 10000 })
       } finally {
         await browser.close()
       }
-      const pdf = await expectStatus(await request(resumeApi + '/3', { session }), 200)
-      assert.match(pdf.headers.get('cache-control'), /private, no-store/)
-      assert.equal(pdf.headers.get('content-disposition'), 'attachment; filename="resume.pdf"')
-      assert.equal((await PDFDocument.load(await pdf.arrayBuffer())).getPageCount(), 1)
-      await expectStatus(await request(resumeApi + '/3'), 401)
+      const final = (pdf) => request(resumeApi + '/5', { method: 'POST', session, body: Buffer.from(pdf),
+        headers: { 'Content-Type': 'application/pdf' } })
+      await expectStatus(await action({ action: 'approve', expected: 5 }), 409)
+      await expectStatus(await final(masterPdf), 422)
+      await expectStatus(await final(await syntheticMasterPdf({ tailored: true, link: 'https://changed.example.test/' })), 422)
+      await expectStatus(await final(await syntheticMasterPdf({ tailored: true, extra: 'Invented score 100%' })), 422)
+      assert.equal(Number(sql('select count(*) from public.resume_asset')), initialAssets + 2)
+      const finalPdf = await syntheticMasterPdf({ tailored: true })
+      await expectStatus(await final(finalPdf), 201)
+      const approved = await expectStatus(await request(resumeApi + '/6', { session }), 200)
+      assert.equal(approved.headers.get('cache-control'), 'private, no-store')
+      const approvedBytes = Buffer.from(await approved.arrayBuffer())
+      assert.deepEqual(approvedBytes, Buffer.from(finalPdf))
+      const approvedPage = (await PDFDocument.load(approvedBytes)).getPage(0)
+      assert.equal(approvedPage.node.Annots().size(), 1)
+      await expectStatus(await request(resumeApi + '/6'), 401)
       sql("insert into auth_user (id, name, email) values ('draft-non-owner', 'Other', 'draft-other@example.test')")
       try {
         sql("update auth_session set user_id = 'draft-non-owner' where user_id = (select user_id from owner)")
-        await expectStatus(await request(resumeApi + '/3', { session }), 401)
-        await expectStatus(await action({ ...generate, expected: 3 }), 401)
+        await expectStatus(await request(resumeApi + '/6', { session }), 401)
+        await expectStatus(await request(masterPath + '/pdf', { session }), 401)
       } finally {
         sql("update auth_session set user_id = (select user_id from owner) where user_id = 'draft-non-owner'")
         sql("delete from auth_user where id = 'draft-non-owner'")
       }
-      await expectStatus(await action({ action: 'save', expected: 3, ...selected }), 409)
       assert.throws(() => sql('update public.resume_revision set approved = true', 'jobflow_web'), /permission denied/)
-      assert.throws(() => sql('select facts from public.resume_revision', 'jobflow_collector'), /permission denied/)
-      assert.equal(sql('select count(*) from public.resume_revision'), '3')
-      assert.match(await (await request(resumePage + '?version=1', { session })).text(), /Version 1/)
+      assert.throws(() => sql('select changes from public.resume_revision', 'jobflow_collector'), /permission denied/)
+      await expectStatus(await request(masterPath + '/pdf', { method: 'DELETE', session }), 409)
+      const { revision: nextMaster } = await (await expectStatus(await register(), 201)).json()
+      assert.match(await (await request(resumePage + '?version=6', { session })).text(), /Approved · Stale/)
+      await expectStatus(await request(resumeApi + '/6', { session }), 200)
+      await expectStatus(await request(masterApi + '/' + nextMaster + '/pdf', { method: 'DELETE', session }), 204)
+      assert.equal(Number(sql('select count(*) from public.resume_asset')), initialAssets + 3)
+
       await expectStatus(await request('/api/profile', { method: 'POST', session,
         json: { kind: 'save', expectedRevision: revisions.profileRevision, profile: version.profile } }), 200)
       assert.match(await (await request(path, { session })).text(), /Stale analysis/)
-      assert.match(await (await request(resumePage + '?version=3', { session })).text(), /Approved.*Stale/)
-      await expectStatus(await request(resumeApi + '/3', { session }), 200)
+      assert.match(await (await request(resumePage + '?version=6', { session })).text(), /Approved · Stale/)
       await expectStatus(await analyze(), 409)
       await expectStatus(await analyze({ ...revisions, profileRevision: revisions.profileRevision + 1 }), 200)
       assert.doesNotMatch(await (await request(path, { session })).text(), /Stale analysis/)
-      await expectStatus(await action({ ...generate, expected: 3, profileRevision: revisions.profileRevision + 1 }), 201)
-      assert.match(await (await request(resumePage, { session })).text(), /Edit draft/)
+      await expectStatus(await action({ ...generate, expected: 6, profileRevision: revisions.profileRevision + 1 }), 201)
       sql("insert into jobflow_collection.job_snapshot " +
         "select job_id, revision + 1, digest, title, company, location, url, jd || ' Changed fixture.', priority, now() " +
         "from jobflow_collection.job_snapshot where job_id = '" + id + "' and revision = " + jobRevision)
       sql("update jobflow_collection.job set revision = revision + 1 where id = '" + id + "'")
       assert.match(await (await request(path, { session })).text(), /Stale analysis/)
       assert.equal(sql('select count(*) from public.job_match'), '2')
-      assert.match(await (await request(resumePage, { session })).text(), /Draft.*Stale/)
-      await expectStatus(await action({ action: 'approve', expected: 4, ...selected }), 409)
+      assert.match(await (await request(resumePage, { session })).text(), /Draft · Stale/)
+      await expectStatus(await action({ action: 'review', expected: 7, accepted: [] }), 409)
       await expectStatus(await request('/api/resumes', { session }), 404)
       await expectStatus(await upload(bytes, 'disabled.pdf', session), 404)
       await expectStatus(await request('/api/resumes/' + randomUUID(), { session }), 404)

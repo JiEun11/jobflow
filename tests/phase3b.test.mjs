@@ -49,3 +49,17 @@ test('One-page renderer rejects overflow and unsupported glyphs without silently
   const unsupported = facts.map((item) => item.id === 'personal.name' ? { ...item, text: '합성 이름' } : item)
   assert.match((await renderResume(unsupported)).error, /characters/)
 })
+
+test('Master suggestions reorder existing content and refuse ambiguous or invented replacements', async () => {
+  const { proposedChanges, tailoredText } = await import('../packages/core/src/master-tailoring.ts')
+  const match = analyzeJob(jd, profile, '2026-12-08')
+  const master = 'Summary\nI build interfaces. I build React tools.\nSkills\nMathematics, React\nExperience\n- Maintained a sample tool.\n- Delivered a React tool.'
+  const changes = proposedChanges(master, match)
+  assert.deepEqual(changes.map(({ id }) => id), ['summary', 'skills', 'experience'])
+  assert.equal(tailoredText(master, changes),
+    'Summary I build React tools. I build interfaces. Skills React, Mathematics Experience - Delivered a React tool. - Maintained a sample tool.')
+  assert.ok(changes.every(({ evidence }) => evidence.some(({ source }) => source === 'jd') && evidence.some(({ source }) => source === 'profile')))
+  assert.doesNotMatch(JSON.stringify(changes), /AWS|40%/)
+  assert.equal(proposedChanges(master.replace('Skills\nMathematics, React\n', ''), match).some(({ id }) => id === 'skills'), false)
+  assert.equal(tailoredText(master + '\n' + changes[0].before, [changes[0]]), null)
+})

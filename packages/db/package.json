@@ -10,6 +10,7 @@
     "./neon": "./src/neon.ts",
     "./job-matches": "./src/job-matches.ts",
     "./resume-drafts": "./src/resume-drafts.ts",
+    "./master-resumes": "./src/master-resumes.ts",
     "./jobs": "./src/jobs.ts"
   },
   "scripts": {

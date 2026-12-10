@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, date, foreignKey, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, date, foreignKey, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
 import type { JobMatch } from '@jobflow/core/job-match'
 import type { Profile } from '@jobflow/core/profile'
+import type { ResumeChange } from '@jobflow/core/master-tailoring'
 import type { ResumeFact } from '@jobflow/core/resume-draft'
 
 
@@ -170,6 +171,33 @@ export const jobMatch = pgTable('job_match', {
   foreignKey({ name: 'job_match_jd_revision_fk', columns: [table.jobId, table.jobRevision], foreignColumns: [jobSnapshot.jobId, jobSnapshot.revision] }),
 ])
 
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' })
+
+export const resumeAsset = pgTable('resume_asset', {
+  ownerId: text('owner_id').notNull().references(() => owner.userId),
+  id: uuid().notNull(),
+  format: text().$type<'pdf' | 'docx'>().notNull(),
+  size: integer().notNull(),
+  digest: text().notNull(),
+  ciphertext: bytea().notNull(),
+}, (table) => [
+  primaryKey({ name: 'resume_asset_pk', columns: [table.ownerId, table.id] }),
+  check('resume_asset_format_size', sql`${table.format} in ('pdf','docx') and ${table.size} between 1 and 2097152
+    and octet_length(${table.ciphertext}) = ${table.size} + 28 and ${table.digest} ~ '^[0-9a-f]{64}$'`),
+])
+
+export const masterResume = pgTable('master_resume', {
+  ownerId: text('owner_id').notNull(),
+  revision: integer().generatedAlwaysAsIdentity().notNull(),
+  pdfId: uuid('pdf_id').notNull(),
+  docxId: uuid('docx_id'),
+  createdAt: instant('created_at').defaultNow().notNull(),
+}, (table) => [
+  primaryKey({ name: 'master_resume_pk', columns: [table.ownerId, table.revision] }),
+  foreignKey({ name: 'master_resume_pdf_fk', columns: [table.ownerId, table.pdfId], foreignColumns: [resumeAsset.ownerId, resumeAsset.id] }),
+  foreignKey({ name: 'master_resume_docx_fk', columns: [table.ownerId, table.docxId], foreignColumns: [resumeAsset.ownerId, resumeAsset.id] }),
+])
+
 export const resumeRevision = pgTable('resume_revision', {
   ownerId: text('owner_id').notNull(),
   jobId: uuid('job_id').notNull(),
@@ -180,11 +208,25 @@ export const resumeRevision = pgTable('resume_revision', {
   template: integer().notNull(),
   approved: boolean().notNull(),
   facts: jsonb().$type<ResumeFact[]>().notNull(),
+  masterRevision: integer('master_revision'),
+  changes: jsonb().$type<ResumeChange[]>(),
+  accepted: jsonb().$type<ResumeChange['id'][]>(),
+  finalPdfId: uuid('final_pdf_id'),
   createdAt: instant('created_at').defaultNow().notNull(),
 }, (table) => [
   primaryKey({ name: 'resume_revision_pk', columns: [table.ownerId, table.jobId, table.revision] }),
   foreignKey({ name: 'resume_revision_match_fk',
     columns: [table.ownerId, table.jobId, table.jobRevision, table.profileRevision, table.ruleVersion],
     foreignColumns: [jobMatch.ownerId, jobMatch.jobId, jobMatch.jobRevision, jobMatch.profileRevision, jobMatch.ruleVersion] }),
+  foreignKey({ name: 'resume_revision_master_fk', columns: [table.ownerId, table.masterRevision],
+    foreignColumns: [masterResume.ownerId, masterResume.revision] }),
+  foreignKey({ name: 'resume_revision_final_fk', columns: [table.ownerId, table.finalPdfId],
+    foreignColumns: [resumeAsset.ownerId, resumeAsset.id] }),
+  check('resume_revision_master_state', sql`(${table.masterRevision} is null and ${table.changes} is null
+     and ${table.accepted} is null and ${table.finalPdfId} is null) or
+    (${table.masterRevision} is not null and ${table.changes} is not null and
+      ((not ${table.approved} and ${table.finalPdfId} is null) or
+       (${table.approved} and case when jsonb_typeof(${table.accepted}) = 'array'
+         then (jsonb_array_length(${table.accepted}) > 0) = (${table.finalPdfId} is not null) else false end)))`),
   check('resume_revision_positive', sql`${table.revision} > 0 and ${table.template} > 0`),
 ])

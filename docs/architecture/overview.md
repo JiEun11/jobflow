@@ -38,8 +38,12 @@ One insert-only analysis record is stored per owner, job, JD revision, profile r
 
 ## Phase 3B tailored resumes
 
-A resume is an owner-only version attached to a saved match, which pins the JD and Career Profile revisions. Ranking uses the match and the JD to order existing profile facts. The draft editor can add, remove and reorder facts from those sources. Changes to wording start in the profile and create a new revision. The draft copies selected text and source references. Private evidence notes and job text stay out of the export.
+A resume revision pins the owner, JD snapshot, Career Profile revision and saved match. Approved revisions created by the original template renderer remain downloadable. New revisions use the Master Resume flow.
 
-Generation, edits and approvals append rows to `resume_revision`. Revisions with old sources or rules are labeled stale. Approved historical versions remain available. Approval checks that text can render as a one-page US Letter PDF using the English template's standard fonts. Downloads render existing approved versions in memory through an authenticated route.
+### Master Resume review
 
-After approving deployment, apply migration `0003` and grant the web role SELECT and INSERT on `public.resume_revision` before deploying the web code. The collector has no access to resume revisions. Generated downloads operate independently of uploaded PDF storage.
+Master versions register the original one-page PDF and, optionally, an editable DOCX supplied by the owner. The app stores the exact files in PostgreSQL as authenticated AES-256-GCM ciphertext and verifies SHA-256 on download. Files are scoped to the owner, capped at 2 MiB each and 25 MiB in total, and served as private attachments. An unused Master version and its assets can be deleted in one transaction. Versions referenced by a company review remain available.
+
+New company reviews pin the Master version and the current match. Rules propose moving existing Summary sentences, Skills entries, or adjacent Experience bullets when supported by JD and Profile evidence. Ambiguous text and absent sections can yield zero suggestions. Review and approval append separate revisions. An unchanged approval references the original Master PDF. For an edited copy, the owner checks layout in the editor used to export it, then uploads the final PDF. The app requires one page, equivalent extractable text with the accepted replacements, and the original link targets. It preserves the submitted final file verbatim.
+
+The additive release applies migrations `0003` and `0004` before deployment. Set a fresh base64-encoded 32-byte `JOBFLOW_RESUME_FILE_KEY` in the Production Vercel environment, backed up separately from the DB archive. Preserve this key for recovery. A key change requires explicit re-encryption planning. Grant the web role SELECT and INSERT on resume revisions, and SELECT, INSERT and DELETE on the Master and asset tables. Collector permissions remain unchanged. Preview keeps its fail-closed behavior and has no Production key.
