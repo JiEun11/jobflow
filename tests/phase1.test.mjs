@@ -13,6 +13,7 @@ import { chromium } from 'playwright'
 import { syntheticMasterPdf, syntheticDocx } from './fixtures/master-resume.mjs'
 import { connectDatabase } from '../packages/db/src/client.ts'
 import { collect } from '../packages/db/src/collector.ts'
+import { submissionDate } from '../packages/core/src/applications.ts'
 
 const web = resolve('apps/web')
 const db = resolve('packages/db')
@@ -129,7 +130,7 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
     const migrate = () => execFileSync(process.execPath, ['src/migrate.ts'], { cwd: db, env, encoding: 'utf8' })
     const baseline = join(temp, 'previous-migrations')
     const journal = JSON.parse(await readFile(join(db, 'migrations/meta/_journal.json'), 'utf8'))
-    const previous = journal.entries.slice(0, 4)
+    const previous = journal.entries.slice(0, -1)
     await mkdir(join(baseline, 'meta'), { recursive: true })
     for (const migration of previous) {
       await copyFile(join(db, 'migrations', migration.tag + '.sql'), join(baseline, migration.tag + '.sql'))
@@ -142,9 +143,21 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       await admin.pool.end()
     }
     sql("insert into public.auth_user (id,name,email) values ('migration-fixture','Fixture','migration@example.test')")
+    sql(`
+      insert into public.owner (user_id) values ('migration-fixture');
+      insert into public.application (id, owner_id, company, title, jd_url, apply_url, jd_key, apply_key, stage, submitted_at)
+      values ('00000000-0000-4000-8000-000000000004','migration-fixture','Fixture','Role',
+        'https://example.test','https://example.test','fixture','fixture','applied','2026-12-13 16:00:00+00');
+      insert into public.application_event (owner_id, application_id, revision, stage, submission)
+      values ('migration-fixture','00000000-0000-4000-8000-000000000004',1,'applied',
+        '{"at":"2026-12-13T16:00:00.000Z","timezone":"Asia/Seoul"}');
+    `)
     migrate()
     migrate()
     assert.equal(sql("select count(*) from public.auth_user where id = 'migration-fixture'"), '1')
+    assert.equal(sql("select submitted_date || '|' || extract(epoch from submitted_at)::bigint from public.application"), '2026-12-14|1797177600')
+    assert.equal(sql("select submission->>'at' from public.application_event"), '2026-12-13T16:00:00.000Z')
+    sql("delete from public.application_event; delete from public.application; delete from public.owner where user_id = 'migration-fixture'")
     sql("delete from public.auth_user where id = 'migration-fixture'")
     await startApp()
 
@@ -214,6 +227,41 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       const overview = await (await expectStatus(await request('/applications', { session: cookie }), 200)).text()
       assert.match(overview, /100%/)
       assert.doesNotMatch(overview, /Synthetic answer snapshot/)
+    })
+
+    await t.test('date-only confirmed submissions preserve unknown time and count in all calendar periods', async () => {
+      const getCounts = async () => {
+        const html = await (await expectStatus(await request('/applications', { session: cookie }), 200)).text()
+        return ['day', 'week', 'month'].map((period) => {
+          const row = html.match(new RegExp('<th[^>]*>' + period + '</th><td[^>]*>([0-9]+)</td>'))
+          assert.ok(row, 'Missing ' + period + ' submission total')
+          return Number(row[1])
+        })
+      }
+      const before = await getCounts()
+      const posting = { kind: 'manual', company: 'Date fixture', title: 'Engineer', jdUrl: 'https://example.test/date-only' }
+      const track = () => request('/api/applications', { method: 'POST', session: cookie, json: posting })
+      const { id } = await (await expectStatus(await track(), 201)).json()
+      const path = '/applications/' + id
+      const edit = (json) => request('/api' + path, { method: 'POST', session: cookie, json })
+      const fields = { expectedRevision: 1, stage: 'applied', nextAction: '', followUpOn: '', notes: '' }
+      const timezone = 'Asia/Seoul'
+      const date = submissionDate(new Date(), timezone)
+      const materials = { timezone, resumeFilename: 'date-only.pdf', resumeVersion: 'v1', coverLetterUsed: false,
+        coverLetterVersion: '', answers: '' }
+      await expectStatus(await edit({ ...fields, submission: { ...materials, at: null } }), 400)
+      await expectStatus(await edit({ ...fields, submission: { ...materials, date: '2099-01-01', at: null } }), 422)
+      await expectStatus(await edit({ ...fields, submission: { ...materials, date, at: null } }), 200)
+      assert.equal(sql("select submitted_date || '|' || (submitted_at is null) from public.application where id = '" + id + "'"), date + '|true')
+      const duplicate = await (await expectStatus(await track(), 409)).json()
+      assert.equal(duplicate.id, id)
+      assert.match(duplicate.error, /already submitted/)
+      await expectStatus(await edit({ ...fields, expectedRevision: 2, stage: 'interview' }), 200)
+      const detail = await (await expectStatus(await request(path, { session: cookie }), 200)).text()
+      assert.match(detail, /time unknown/)
+      assert.ok(detail.includes(date))
+      assert.match(detail, /Interview/)
+      assert.deepEqual(await getCounts(), before.map((count) => count + 1))
     })
 
     await t.test('structured profile CRUD, concurrent edit protection, immutable versions and restore', async () => {
@@ -371,6 +419,14 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
             await page.getByRole('status').getByText('Saved.').waitFor()
             await page.reload()
             assert.equal(await page.getByLabel('Next action').inputValue(), 'Follow up after reviewing the posting')
+            await page.getByRole('combobox').selectOption('applied')
+            await page.getByLabel('I submitted this application').check()
+            await page.getByLabel('Actual submission date').fill('2025-01-02')
+            await page.getByLabel('Resume filename').fill('synthetic-browser.pdf')
+            await page.getByLabel('Resume version').fill('v1')
+            assert.equal(await page.getByLabel('Actual submission time').inputValue(), '')
+            await page.getByRole('button', { name: 'Save application' }).click()
+            await page.getByText('2025-01-02 · time unknown', { exact: false }).waitFor()
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
             await page.getByRole('button', { name: 'Sign out' }).click()
             await page.getByRole('heading', { name: 'Sign in' }).waitFor()

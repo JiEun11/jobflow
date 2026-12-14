@@ -24,11 +24,13 @@ export default async function ApplicationPage({ params }: { params: Promise<{ id
         {record.jobId && <Link className="text-link" href={'/jobs/' + record.jobId}>Collected posting</Link>}
       </div>
     </header>
-    <ApplicationEditor record={{ id, revision: record.revision, submitted: Boolean(record.submittedAt),
+    <ApplicationEditor record={{ id, revision: record.revision, submitted: Boolean(record.submittedDate || record.submittedAt),
       stage: record.stage, nextAction: record.nextAction, notes: record.notes, followUpOn: record.followUpOn ?? '' }} />
     {submission && <section className="panel grid gap-3">
       <h2>Submitted materials</h2>
-      <p>{new Date(submission.at).toLocaleString('en-CA', { timeZone: submission.timezone, dateStyle: 'medium', timeStyle: 'short' })} ({submission.timezone})</p>
+      <p>{submission.at
+        ? new Date(submission.at).toLocaleString('en-CA', { timeZone: submission.timezone, dateStyle: 'medium', timeStyle: 'short' })
+        : record.submittedDate + ' · time unknown'} ({submission.timezone})</p>
       <p className="break-words">{submission.resumeFilename} · {submission.resumeVersion}</p>
       <p className="break-words">Cover letter {submission.coverLetterUsed ? submission.coverLetterVersion : 'not used'}</p>
       {submission.answers && <><h3>Answers</h3><p className="whitespace-pre-wrap break-words">{submission.answers}</p></>}

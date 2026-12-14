@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
-import type { ApplicationStage, ApplicationSubmission } from '@jobflow/core/applications'
+import type { ApplicationStage, ApplicationSubmissionEvidence } from '@jobflow/core/applications'
 import type { JobMatch } from '@jobflow/core/job-match'
 import type { Profile } from '@jobflow/core/profile'
 import type { ResumeChange } from '@jobflow/core/master-tailoring'
@@ -244,6 +244,7 @@ export const application = pgTable('application', {
   applyKey: text('apply_key').notNull(),
   stage: text().$type<ApplicationStage>().notNull(),
   revision: integer().notNull().default(1),
+  submittedDate: date('submitted_date'),
   submittedAt: instant('submitted_at'),
   nextAction: text('next_action').notNull().default(''),
   followUpOn: date('follow_up_on'),
@@ -252,7 +253,7 @@ export const application = pgTable('application', {
 }, (t) => [
   unique().on(t.ownerId, t.id), unique().on(t.ownerId, t.jobId),
   index().on(t.ownerId, t.jdKey), index().on(t.ownerId, t.applyKey), index().on(t.ownerId, t.updatedAt, t.id),
-  index().on(t.ownerId, t.submittedAt),
+  index().on(t.ownerId, t.submittedAt), index().on(t.ownerId, t.submittedDate),
 ])
 
 export const applicationEvent = pgTable('application_event', {
@@ -261,7 +262,7 @@ export const applicationEvent = pgTable('application_event', {
   revision: integer().notNull(),
   stage: text().$type<ApplicationStage>().notNull(),
   at: instant('at').notNull().defaultNow(),
-  submission: jsonb().$type<ApplicationSubmission>(),
+  submission: jsonb().$type<ApplicationSubmissionEvidence>(),
 }, (t) => [
   primaryKey({ columns: [t.ownerId, t.applicationId, t.revision] }),
   foreignKey({ columns: [t.ownerId, t.applicationId], foreignColumns: [application.ownerId, application.id] }),

@@ -30,7 +30,7 @@ export default async function Applications({ searchParams }: { searchParams: Pro
           </tr>)}</tbody>
         </table>
       </div>
-      <p className="text-sm text-muted">Response rate uses submissions in the period that reached screening, interview, offer or rejection. Other activity is counted by the date it was recorded.</p>
+      <p className="text-sm text-muted">Response rate uses submissions in the period that reached screening, interview, offer or rejection. Date-only submissions use their recorded calendar date. Other activity uses the date it was recorded.</p>
     </section>
     <section className="panel grid gap-3">
       <h2>Tracked applications</h2>
