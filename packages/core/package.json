@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./applications": "./src/applications.ts",
     "./profile": "./src/profile.ts",
     "./greenhouse": "./src/greenhouse.ts",
     "./job-match": "./src/job-match.ts",

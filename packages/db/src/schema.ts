@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, customType, date, foreignKey, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgSchema, pgTable, primaryKey, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core'
+import type { ApplicationStage, ApplicationSubmission } from '@jobflow/core/applications'
 import type { JobMatch } from '@jobflow/core/job-match'
 import type { Profile } from '@jobflow/core/profile'
 import type { ResumeChange } from '@jobflow/core/master-tailoring'
@@ -229,4 +230,40 @@ export const resumeRevision = pgTable('resume_revision', {
        (${table.approved} and case when jsonb_typeof(${table.accepted}) = 'array'
          then (jsonb_array_length(${table.accepted}) > 0) = (${table.finalPdfId} is not null) else false end)))`),
   check('resume_revision_positive', sql`${table.revision} > 0 and ${table.template} > 0`),
+])
+
+export const application = pgTable('application', {
+  id: uuid().primaryKey().defaultRandom(),
+  ownerId: text('owner_id').notNull().references(() => owner.userId),
+  jobId: uuid('job_id').references(() => job.id),
+  company: text().notNull(),
+  title: text().notNull(),
+  jdUrl: text('jd_url').notNull(),
+  applyUrl: text('apply_url').notNull(),
+  jdKey: text('jd_key').notNull(),
+  applyKey: text('apply_key').notNull(),
+  stage: text().$type<ApplicationStage>().notNull(),
+  revision: integer().notNull().default(1),
+  submittedAt: instant('submitted_at'),
+  nextAction: text('next_action').notNull().default(''),
+  followUpOn: date('follow_up_on'),
+  notes: text().notNull().default(''),
+  updatedAt: instant('updated_at').notNull().defaultNow(),
+}, (t) => [
+  unique().on(t.ownerId, t.id), unique().on(t.ownerId, t.jobId),
+  index().on(t.ownerId, t.jdKey), index().on(t.ownerId, t.applyKey), index().on(t.ownerId, t.updatedAt, t.id),
+  index().on(t.ownerId, t.submittedAt),
+])
+
+export const applicationEvent = pgTable('application_event', {
+  ownerId: text('owner_id').notNull(),
+  applicationId: uuid('application_id').notNull(),
+  revision: integer().notNull(),
+  stage: text().$type<ApplicationStage>().notNull(),
+  at: instant('at').notNull().defaultNow(),
+  submission: jsonb().$type<ApplicationSubmission>(),
+}, (t) => [
+  primaryKey({ columns: [t.ownerId, t.applicationId, t.revision] }),
+  foreignKey({ columns: [t.ownerId, t.applicationId], foreignColumns: [application.ownerId, application.id] }),
+  index().on(t.ownerId, t.at),
 ])
