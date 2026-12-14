@@ -185,6 +185,37 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       }), 403)
     })
 
+    await t.test('private application tracking requires confirmation, prevents duplicates and keeps history', async () => {
+      assert.equal((await request('/applications')).status, 307)
+      const url = 'https://jobs.lever.co/fixture/fixture-posting'
+      const input = { kind: 'manual', company: 'Synthetic Studio', title: 'Synthetic Engineer', jdUrl: url }
+      const create = (json, session) => request('/api/applications', { method: 'POST', session, json })
+      await expectStatus(await create(input), 401)
+      const attempts = await Promise.all([create(input, cookie), create({
+        ...input, jdUrl: url + '/apply?utm_source=test',
+      }, cookie)])
+      assert.deepEqual(attempts.map((r) => r.status).sort(), [201, 409])
+      const { id } = await attempts.find((r) => r.status === 201).json()
+      assert.equal((await attempts.find((r) => r.status === 409).json()).id, id)
+      const path = '/applications/' + id
+      const edit = (json, session = cookie) => request('/api' + path, { method: 'POST', session, json })
+      await expectStatus(await request(path), 307)
+      const common = { expectedRevision: 1, stage: 'applied', nextAction: 'Follow up', followUpOn: '2027-01-01', notes: '' }
+      await expectStatus(await edit(common, ''), 401)
+      await expectStatus(await edit(common), 422)
+      const submission = { at: new Date(Date.now() - 1000).toISOString(), timezone: 'Asia/Seoul', resumeFilename: 'fixture.pdf',
+        resumeVersion: 'v1', coverLetterUsed: false, coverLetterVersion: '', answers: 'Synthetic answer snapshot' }
+      await expectStatus(await edit({ ...common, submission }), 200)
+      await expectStatus(await edit({ ...common, submission }), 409)
+      await expectStatus(await edit({ ...common, expectedRevision: 2, stage: 'interview' }), 200)
+      await expectStatus(await edit({ ...common, expectedRevision: 3, submission }), 422)
+      const detail = await (await expectStatus(await request(path, { session: cookie }), 200)).text()
+      for (const value of ['fixture.pdf', 'Synthetic answer snapshot', 'Status history', 'Interview']) assert.ok(detail.includes(value), value)
+      const overview = await (await expectStatus(await request('/applications', { session: cookie }), 200)).text()
+      assert.match(overview, /100%/)
+      assert.doesNotMatch(overview, /Synthetic answer snapshot/)
+    })
+
     await t.test('structured profile CRUD, concurrent edit protection, immutable versions and restore', async () => {
       const skill = { id: randomUUID(), name: 'React', category: 'Frontend' }
       const evidence = { outcome: 'Reduced synthetic processing time by 30%', source: 'Synthetic benchmark' }
@@ -329,6 +360,18 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
             await row.waitFor()
             assert.equal(await page.evaluate(() =>
               document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
+            await page.getByRole('link', { name: 'Applications', exact: true }).click()
+            await page.getByLabel('Company', { exact: true }).fill('Browser fixture')
+            await page.getByLabel('Position', { exact: true }).fill('UI role ' + viewport.width)
+            await page.getByLabel('Official posting URL').fill('https://example.test/jobs/' + viewport.width)
+            await page.getByRole('button', { name: 'Add application' }).click()
+            await page.getByRole('heading', { name: 'Browser fixture · UI role ' + viewport.width }).waitFor()
+            await page.getByLabel('Next action').fill('Follow up after reviewing the posting')
+            await page.getByRole('button', { name: 'Save application' }).click()
+            await page.getByRole('status').getByText('Saved.').waitFor()
+            await page.reload()
+            assert.equal(await page.getByLabel('Next action').inputValue(), 'Follow up after reviewing the posting')
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
             await page.getByRole('button', { name: 'Sign out' }).click()
             await page.getByRole('heading', { name: 'Sign in' }).waitFor()
           } finally {
@@ -461,6 +504,15 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       const session = login.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ')
       assert.match(await (await expectStatus(await request('/', { session }), 200)).text(), /Fixture Studio/)
       assert.match(await (await expectStatus(await request(path, { session }), 200)).text(), /First JD/)
+      const tracking = await (await expectStatus(await request('/api/applications', {
+        method: 'POST', session, json: { kind: 'collected', jobId: id },
+      }), 201)).json()
+      assert.match((await (await expectStatus(await request(path, { session }), 200)).text()).replaceAll(/<!--.*?-->/g, ''), /Application · Preparing/)
+      await expectStatus(await request('/api/applications/' + tracking.id, { method: 'POST', session,
+        json: { expectedRevision: 1, stage: 'on_hold', nextAction: '', followUpOn: '', notes: '' } }), 200)
+      assert.throws(() => sql('select * from public.application', 'jobflow_collector'), /permission denied/)
+      assert.throws(() => sql('select * from public.application_event', 'jobflow_collector'), /permission denied/)
+      assert.throws(() => sql("update public.application_event set stage = 'applied'", 'jobflow_web'), /permission denied/)
       assert.match(await (await expectStatus(await request('/', { session }), 200)).text(), /PDF storage is unavailable/)
       sql("insert into jobflow_collection.job_snapshot " +
         "select s.job_id,s.revision+1,s.digest,'Full Stack React Engineer',s.company,s.location,s.url,s.jd,s.priority,now() " +

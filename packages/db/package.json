@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./applications": "./src/applications.ts",
     "./schema": "./src/schema.ts",
     "./client": "./src/client.ts",
     "./profile": "./src/profile.ts",

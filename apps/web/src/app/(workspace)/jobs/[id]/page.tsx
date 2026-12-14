@@ -1,5 +1,8 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { trackedJob } from '@jobflow/db/applications'
+import { applicationStages } from '@jobflow/core/applications'
+import { StartApplication } from '../../../../features/applications/start'
 import { jobDetails } from '@jobflow/db/jobs'
 import { postingSignals } from '@jobflow/core/posting'
 import { matchState } from '@jobflow/db/job-matches'
@@ -19,7 +22,9 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
   if (!/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id)) notFound()
   const job = await jobDetails(id)
   if (!job) notFound()
-  const { latest, profileRevision, stale } = await matchState(owner, id, job.revision)
+  const [{ latest, profileRevision, stale }, application] = await Promise.all([
+    matchState(owner, id, job.revision), trackedJob(owner, id, job.url),
+  ])
   const signals = postingSignals(job.title, job.jd)
   return <article className="panel grid gap-4">
     <Link className="text-link w-fit" href="/#jobs">Back to jobs</Link>
@@ -68,6 +73,10 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
         (!latest || stale) && <AnalyzeButton jobId={id} jobRevision={job.revision} profileRevision={profileRevision} />}
     </section>
     <Link href={'/jobs/' + id + '/resume'} className="text-link w-fit">Tailored resume</Link>
+    {application ? <div className="grid gap-1">
+      <Link className="text-link w-fit" href={'/applications/' + application.id}>Application · {applicationStages[application.stage]}</Link>
+      {application.submittedAt && <p className="text-sm">An application has already been submitted for this posting.</p>}
+    </div> : <StartApplication jobId={id} />}
     <h2>Job description</h2>
     <p className="whitespace-pre-wrap break-words">{job.jd}</p>
   </article>
