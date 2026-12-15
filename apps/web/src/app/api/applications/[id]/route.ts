@@ -11,7 +11,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const status = await updateApplication(owner, id, data.data)
     if (status === 404) return json({ error: 'Application was not found.' }, status)
     if (status === 409) return json({ error: 'This record changed in another tab. Reload before saving.' }, status)
-    if (status === 422) return json({ error: 'First confirm an actual submission with its date and time. A saved submission cannot be overwritten.' }, status)
+    if (status === 422) return json({ error: 'First confirm an actual submission with its date. A saved submission cannot be overwritten.' }, status)
     return json({ saved: true })
   }, true)(request)
 }

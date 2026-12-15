@@ -75,7 +75,7 @@ export default async function JobDetail({ params }: { params: Promise<{ id: stri
     <Link href={'/jobs/' + id + '/resume'} className="text-link w-fit">Tailored resume</Link>
     {application ? <div className="grid gap-1">
       <Link className="text-link w-fit" href={'/applications/' + application.id}>Application · {applicationStages[application.stage]}</Link>
-      {application.submittedAt && <p className="text-sm">An application has already been submitted for this posting.</p>}
+      {(application.submittedDate || application.submittedAt) && <p className="text-sm">An application has already been submitted for this posting.</p>}
     </div> : <StartApplication jobId={id} />}
     <h2>Job description</h2>
     <p className="whitespace-pre-wrap break-words">{job.jd}</p>

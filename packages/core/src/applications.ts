@@ -28,14 +28,29 @@ export const supportedTimeZone = z.string().max(100).refine((zone) => {
   catch { return false }
 })
 
+export function submissionDate(at: Date, timezone: string) {
+  const parts = new Intl.DateTimeFormat('en', { timeZone: timezone, calendar: 'iso8601',
+    numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(at)
+  return ['year', 'month', 'day'].map((type) => parts.find((part) => part.type === type)!.value).join('-')
+}
+
 const submission = z.object({
-  at: z.iso.datetime(), timezone: supportedTimeZone, resumeFilename: short.min(1), resumeVersion: short.min(1),
+  date: z.iso.date().optional(), at: z.iso.datetime().nullable().optional(),
+  timezone: supportedTimeZone, resumeFilename: short.min(1), resumeVersion: short.min(1),
   coverLetterUsed: z.boolean(), coverLetterVersion: short, answers: z.string().trim().max(24000),
 }).strict().refine(({ coverLetterUsed, coverLetterVersion }) => coverLetterUsed === Boolean(coverLetterVersion), {
   message: 'Enter a cover letter version only when one was used.',
-})
+}).superRefine(({ date, at, timezone }, context) => {
+  if (!supportedTimeZone.safeParse(timezone).success) return
+  if ((!date && !at) || date?.startsWith('0000-') || (date && at && submissionDate(new Date(at), timezone) !== date)) {
+    context.addIssue({ code: 'custom', path: ['date'], message: 'Enter a submission date consistent with the time zone.' })
+  }
+}).transform(({ date, at, ...fields }) => ({
+  ...fields, date: date ?? submissionDate(new Date(at!), fields.timezone), at: at ?? null,
+}))
 
 export type ApplicationSubmission = z.infer<typeof submission>
+export type ApplicationSubmissionEvidence = ApplicationSubmission | (Omit<ApplicationSubmission, 'date' | 'at'> & { at: string })
 
 export const applicationEdit = z.object({
   expectedRevision: z.int().min(1), stage: z.enum(Object.keys(applicationStages) as [ApplicationStage, ...ApplicationStage[]]),

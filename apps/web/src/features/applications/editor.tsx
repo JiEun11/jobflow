@@ -20,11 +20,13 @@ export function ApplicationEditor({ record }: { record: RecordFields }) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
     const text = (name: string) => String(fields.get(name) ?? '')
-    const at = needsSubmission ? new Date(text('submittedAt')) : null
+    const date = text('submittedDate')
+    const time = text('submittedTime')
+    const at = needsSubmission && time ? new Date(date + 'T' + time) : null
     setError('')
     setMessage('')
     if (at && (!Number.isFinite(at.valueOf()) || at.valueOf() > Date.now())) {
-      setError('Enter the actual submission date and time.')
+      setError('Enter the actual submission time or leave it blank if unknown.')
       return
     }
     setPending(true)
@@ -32,7 +34,7 @@ export function ApplicationEditor({ record }: { record: RecordFields }) {
       const response = await fetch('/api/applications/' + record.id, { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           expectedRevision: record.revision, stage, nextAction: text('nextAction'), followUpOn: text('followUpOn'),
-          notes: text('notes'), submission: at ? { at: at.toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, resumeFilename: text('resumeFilename'),
+          notes: text('notes'), submission: needsSubmission ? { date, at: at?.toISOString() ?? null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, resumeFilename: text('resumeFilename'),
             resumeVersion: text('resumeVersion'), coverLetterUsed: cover, coverLetterVersion: text('coverLetterVersion'),
             answers: text('answers') } : undefined,
         }) })
@@ -52,7 +54,8 @@ export function ApplicationEditor({ record }: { record: RecordFields }) {
       {needsSubmission && <fieldset className="grid gap-3 rounded border border-line p-4">
         <legend>Confirm actual submission</legend>
         <label className="flex items-center gap-2"><input type="checkbox" required />I submitted this application on the employer’s site.</label>
-        <label>Actual submission time (your browser time zone)<input name="submittedAt" type="datetime-local" required /></label>
+        <label>Actual submission date (your browser time zone)<input name="submittedDate" type="date" required /></label>
+        <label>Actual submission time (optional)<input name="submittedTime" type="time" /></label>
         <label>Resume filename<input name="resumeFilename" required maxLength={250} /></label>
         <label>Resume version<input name="resumeVersion" required maxLength={250} /></label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={cover} onChange={(e) => setCover(e.target.checked)} />Used a cover letter</label>
