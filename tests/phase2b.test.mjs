@@ -28,7 +28,7 @@ function ashby(i, overrides = {}) {
   }
 }
 
-test('legacy sources remain valid and new sources share the five-board limit', () => {
+test('legacy sources remain valid and new sources share the eight-board pilot limit', () => {
   const legacy = '{"evismart":"EviSmart","sharegateen":"ShareGate"}'
   const extra = JSON.stringify([
     { provider: 'lever', token: 'fixture', company: 'Lever Fixture' },
@@ -38,8 +38,10 @@ test('legacy sources remain valid and new sources share the five-board limit', (
     [['greenhouse', 'evismart'], ['greenhouse', 'sharegateen']])
   assert.deepEqual(approvedSources(legacy, extra).map(({ provider }) => provider),
     ['greenhouse', 'greenhouse', 'lever', 'ashby'])
-  assert.throws(() => approvedSources(legacy, JSON.stringify(Array(4).fill(null).map((_, i) =>
-    ({ provider: 'lever', token: 'board' + i, company: 'Fixture' })))))
+  const boards = Array.from({ length: 7 }, (_, i) => ({ provider: 'lever', token: 'board' + i, company: 'Fixture' }))
+  assert.equal(approvedSources(legacy, JSON.stringify(boards.slice(0, 6))).length, 8)
+  assert.throws(() => approvedSources(legacy, JSON.stringify(boards)))
+  assert.throws(() => approvedSources(legacy, JSON.stringify([boards[0], boards[0]])))
   for (const token of ['../outside', 'fixture?redirect', 'fixture..test']) {
     assert.throws(() => approvedSources(legacy, JSON.stringify([{ provider: 'ashby', token, company: 'Fixture' }])))
   }
@@ -77,7 +79,9 @@ test('Lever pagination shares the request and byte budgets and rejects duplicate
 
   const full = await fetchLeverBoard('fixture', async (u) => Response.json(
     page.map((entry, i) => ({ ...entry, id: id(Number(new URL(u).searchParams.get('skip')) + i) }))))
-  assert.deepEqual(full, { board: 'fixture', attempts: 3, error: 'request_budget' })
+  assert.equal(full.error, 'request_budget')
+  assert.equal(full.attempts, 3)
+  assert.ok(full.bytesRead > 0)
 
   const padded = await fetchLeverBoard('fixture', async (u) => new Response(
     JSON.stringify(Number(new URL(u).searchParams.get('skip')) ? [] : page) + ' '.repeat(1_100_000)))

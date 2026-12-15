@@ -1,17 +1,17 @@
 import type { NormalizedJob } from '@jobflow/core/posting'
 
-const maxBytes = 2 * 1024 * 1024
+export const maxBoardBytes = 2 * 1024 * 1024
 const maxAttempts = 3
 const timeout = 10_000
 const maxRetryWait = 10_000
 
 type Failure = 'timeout' | 'network' | 'rate_limit' | 'provider_error' | 'invalid_response' | 'board_rejected' | 'request_budget'
-export type BoardResult = { board: string; attempts: number } & (
-  { jobs: NormalizedJob[] } | { error: Failure }
+export type BoardResult = { board: string; attempts: number; bytesRead: number } & (
+  { jobs: NormalizedJob[]; listed: number } | { error: Failure }
 )
 
-type RequestBudget = { attempts: number; bytes: number }
-export const boardBudget = (): RequestBudget => ({ attempts: 0, bytes: maxBytes })
+type RequestBudget = { attempts: number; bytes: number; bytesRead: number }
+export const boardBudget = (): RequestBudget => ({ attempts: 0, bytes: maxBoardBytes, bytesRead: 0 })
 const pauseRequest = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
 async function readPayload(response: Response, budget: RequestBudget) {
@@ -28,6 +28,7 @@ async function readPayload(response: Response, budget: RequestBudget) {
       const { done, value } = await reader.read()
       if (done) break
       bytes += value.byteLength
+      budget.bytesRead += value.byteLength
       if (bytes > budget.bytes) {
         void reader.cancel().catch(() => {})
         return null

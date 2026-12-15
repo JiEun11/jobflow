@@ -11,6 +11,7 @@ async function run() {
     const result = await collect(db, {
       boards: process.env.JOBFLOW_GREENHOUSE_BOARDS ?? '',
       additionalBoards: process.env.JOBFLOW_ADDITIONAL_BOARDS, trigger, day: process.env.JOBFLOW_COLLECTION_DATE,
+      onBoard: (measurement) => console.log(JSON.stringify(measurement)),
     })
     console.log('Collection status: ' + result)
     if (result !== 'success' && result !== 'already_collected') process.exitCode = 1

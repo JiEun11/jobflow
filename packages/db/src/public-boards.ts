@@ -18,7 +18,7 @@ export async function fetchLeverBoard(board: string, request = fetch, pause?: (m
   for (let skip = 0; ; skip += limit) {
     const url = 'https://api.lever.co/v0/postings/' + board + '?mode=json&limit=' + limit + '&skip=' + skip
     const response = await requestBoardJson(url, budget, request, pause)
-    const result = { board, attempts: budget.attempts }
+    const result = { board, attempts: budget.attempts, bytesRead: budget.bytesRead }
     if ('error' in response) return { ...result, error: response.error }
     const payload = leverPayload.safeParse(response.data)
     if (!payload.success) return { ...result, error: 'invalid_response' }
@@ -29,7 +29,7 @@ export async function fetchLeverBoard(board: string, request = fetch, pause?: (m
       const posting = normalizeLever(raw)
       if (posting) jobs.push(posting)
     }
-    if (payload.data.length < limit) return { ...result, jobs }
+    if (payload.data.length < limit) return { ...result, jobs, listed: seen.size }
   }
 }
 
@@ -37,7 +37,7 @@ export async function fetchAshbyBoard(board: string, request = fetch, pause?: (m
   if (!validPublicBoard('ashby', board)) throw new Error('Invalid board token.')
   const budget = boardBudget()
   const response = await requestBoardJson('https://api.ashbyhq.com/posting-api/job-board/' + board, budget, request, pause)
-  const result = { board, attempts: budget.attempts }
+  const result = { board, attempts: budget.attempts, bytesRead: budget.bytesRead }
   if ('error' in response) return { ...result, error: response.error }
   const payload = ashbyPayload.safeParse(response.data)
   if (!payload.success) return { ...result, error: 'invalid_response' }
@@ -51,5 +51,5 @@ export async function fetchAshbyBoard(board: string, request = fetch, pause?: (m
     const posting = normalizeAshby(raw, id)
     if (posting) jobs.push(posting)
   }
-  return { ...result, jobs }
+  return { ...result, jobs, listed: seen.size }
 }

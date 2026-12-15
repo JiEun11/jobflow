@@ -51,6 +51,9 @@ test('Canada and target role evidence produce stable Vancouver priorities', () =
   assert.equal(matchPosting('Full Stack', 'Remote', 'Canada is one of our markets.'), null)
   assert.equal(matchPosting('Backend Developer', 'Vancouver, BC', 'React required'), null)
   assert.equal(matchPosting('Frontend Developer', 'Vancouver, BC', 'Vue required'), null)
+  assert.equal(matchPosting('Software Engineer II', 'Remote Canada', 'Build web features with React and TypeScript.'), 2)
+  assert.equal(matchPosting('Software Engineer', 'Remote Canada', 'React Native and TypeScript.'), null)
+  assert.equal(matchPosting('Software Engineer, Backend', 'Remote Canada', 'React and TypeScript are other teams’ tools.'), null)
 })
 
 test('Greenhouse retries bounded transient failures and sanitizes accepted fixtures', async () => {
@@ -74,10 +77,10 @@ test('Greenhouse retries bounded transient failures and sanitizes accepted fixtu
 
   const exhausted = await fetchGreenhouseBoard('fixture', async () =>
     new Response(null, { status: 503 }), async () => {})
-  assert.deepEqual(exhausted, { board: 'fixture', attempts: 3, error: 'provider_error' })
+  assert.deepEqual(exhausted, { board: 'fixture', attempts: 3, bytesRead: 0, error: 'provider_error' })
   const delayed = await fetchGreenhouseBoard('fixture', async () =>
     new Response(null, { status: 429, headers: { 'Retry-After': '60' } }))
-  assert.deepEqual(delayed, { board: 'fixture', attempts: 1, error: 'rate_limit' })
+  assert.deepEqual(delayed, { board: 'fixture', attempts: 1, bytesRead: 0, error: 'rate_limit' })
   const invalid = await fetchGreenhouseBoard('fixture', async () =>
     Response.json({ ...payload, meta: { total: 2 } }))
   assert.equal(invalid.error, 'invalid_response')

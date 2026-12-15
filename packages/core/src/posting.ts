@@ -23,7 +23,11 @@ export function plainText(html: string) {
 export function matchPosting(title: string, location: string, jd: string) {
   const fullStack = /\bfull[\s–-]*stack\b/i.test(title)
   const frontEnd = /\bfront[\s–-]*end\b/i.test(title)
-  if (!fullStack && !(frontEnd && /\breact(?:\.js|js)?\b/i.test(title + ' ' + jd))) return null
+  const webReact = /\breact(?:\.js|js)?\b(?![- ]native)/i
+  const genericWeb = /\b(?:software (?:engineer|developer)|product engineer)\b/i.test(title) &&
+    !/\b(?:backend|back[- ]end|mobile|native|android|ios|security|infrastructure|data|devops|sre|embedded|manager|intern)\b/i.test(title) &&
+    webReact.test(jd) && /\b(?:typescript|node(?:\.js|js)|express\.js)\b/i.test(jd)
+  if (!fullStack && !(frontEnd && webReact.test(title + ' ' + jd)) && !genericWeb) return null
 
   const explicitCanada = /\b(?:Canada|Canadian|British Columbia|Ontario|Québec|Quebec|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland|Labrador|Prince Edward Island|Northwest Territories|Nunavut|Yukon)\b|(?:^|[,(/]\s*)(?:BC|ON|QC|AB|MB|SK|NS|NB|NL|PE|NT|NU|YT)\s*(?:[,);/]|$)/i.test(location)
   const remoteCanada = /\bremote\b/i.test(location) &&
@@ -65,6 +69,7 @@ export function postingSignals(title: string, jd: string) {
     [/\breact(?:\.js|js)?\b/i, 'React'],
     [/\btypescript\b/i, 'TypeScript'],
     [/\bnode(?:\.js|js)\b/i, 'Node.js'],
+    [/\bexpress\.js\b|\bexpress(?=\s*(?:[,/]|framework))/i, 'Express.js'],
   ] as const
   const text = title + ' ' + jd
   const sponsorship = /\b(?:no (?:visa )?sponsorship|(?:cannot|can't|unable to|do not|will not) (?:provide |offer )?(?:visa )?sponsor(?:ship)?|sponsorship (?:is )?not (?:available|offered|provided))\b/i.test(jd)
@@ -98,6 +103,6 @@ export function rankedPublicPosting(input: Omit<NormalizedJob, 'priority'>, work
   const { years, skills } = postingSignals(title, jd)
   // Four verified years is the initial preference. A five-year minimum is
   // surfaced, with a lower rank than roles whose stated minimum is met.
-  const experienceRank = years === 3 || years === 4 ? 0 : years === 5 ? 1 : years === null || years < 3 ? 2 : 3
-  return { ...input, priority: geography * 100 + experienceRank * 10 + 3 - skills.length }
+  const experienceRank = years === 3 || years === 4 ? 0 : years === 5 || years === 6 ? 1 : years === null || years < 3 ? 2 : 3
+  return { ...input, priority: geography * 100 + experienceRank * 10 + 4 - skills.length }
 }

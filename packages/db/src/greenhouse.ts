@@ -21,12 +21,12 @@ export async function fetchGreenhouseBoard(board: string, request = fetch,
   const budget = boardBudget()
   const url = 'https://boards-api.greenhouse.io/v1/boards/' + encodeURIComponent(board) + '/jobs?content=true'
   const response = await requestBoardJson(url, budget, request, pause)
-  const result = { board, attempts: budget.attempts }
+  const result = { board, attempts: budget.attempts, bytesRead: budget.bytesRead }
   if ('error' in response) return { ...result, error: response.error }
   const payload = greenhousePayload.safeParse(response.data)
   if (!payload.success || payload.data.meta.total !== payload.data.jobs.length ||
       new Set(payload.data.jobs.map(({ id }) => id)).size !== payload.data.jobs.length) {
     return { ...result, error: 'invalid_response' }
   }
-  return { ...result, jobs: payload.data.jobs.map(normalizeGreenhouse).filter((job) => job !== null) }
+  return { ...result, listed: payload.data.jobs.length, jobs: payload.data.jobs.map(normalizeGreenhouse).filter((job) => job !== null) }
 }
