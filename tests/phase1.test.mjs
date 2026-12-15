@@ -448,10 +448,10 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
 
       const connection = connectDatabase(env.DATABASE_URL.replace('jobflow_test@', 'jobflow_collector@'), 1)
       const boardConfig = '{"fixture":"Fixture Studio","other":"Other Studio"}'
-      const newRevision = (description) => Response.json({
+      const newRevision = (description, board = 'fixture') => Response.json({
         jobs: [{
           id: 1, title: 'Full Stack Engineer', location: { name: 'Vancouver, BC' },
-          absolute_url: 'https://example.test/fixture/1', content: '<p>' + description + '</p>',
+          absolute_url: 'https://example.test/' + board + '/1', content: '<p>' + description + '</p>',
         }], meta: { total: 1 },
       })
       try {
@@ -463,7 +463,7 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
         assert.equal(sql("select error from jobflow_collection.board_result where board = 'other'"), 'board_rejected')
         assert.equal(sql('select count(*) from jobflow_collection.job'), '1')
         const replay = await collect(connection.db, { boards: boardConfig, trigger: 'manual', day: '2020-01-01',
-          request: async (url) => newRevision(url.includes('/other/') ? 'Other JD' : 'Changed JD'),
+          request: async (url) => url.includes('/other/') ? newRevision('Other JD', 'other') : newRevision('Changed JD'),
         })
         assert.equal(replay, 'success')
         assert.equal(sql("select string_agg(status::text, ',' order by attempt) from jobflow_collection.attempt where day = '2020-01-01'"),
@@ -541,6 +541,26 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
         assert.equal(await collect(connection.db, { ...scope,
           request: async () => { assert.fail('successful occurrence must not fetch again') },
         }), 'already_collected')
+
+        const measurements = []
+        const duplicateScope = {
+          ...scope, day: '2020-01-05', additionalBoards: JSON.stringify([
+            { provider: 'lever', token: 'pilot-one', company: 'Pilot One' },
+            { provider: 'lever', token: 'pilot-two', company: 'Pilot Two' },
+          ]),
+        }
+        const samePosting = async (url) => Response.json([{
+          id: url.includes('/pilot-one/') ? externalId : 'c0d9fcbe-3311-4c20-b9fa-000000000005',
+          text: 'Full Stack Engineer', categories: { location: 'Vancouver, BC' },
+          descriptionPlain: 'Duplicate posting fixture',
+          applyUrl: 'https://jobs.lever.co/pilot-one/' + externalId + '/apply?utm_source=fixture',
+        }])
+        assert.equal(await collect(connection.db, { ...duplicateScope, request: samePosting,
+          onBoard: (measurement) => measurements.push(measurement),
+        }), 'success')
+        assert.deepEqual(measurements.map(({ listed, matched, added, duplicateUrls, unchanged }) =>
+          [listed, matched, added, duplicateUrls, unchanged]), [[1, 1, 1, 0, 0], [1, 1, 0, 1, 0]])
+        assert.equal(sql("select count(*) from jobflow_collection.job where board in ('pilot-one','pilot-two')"), '1')
       } finally {
         await connection.pool.end()
       }

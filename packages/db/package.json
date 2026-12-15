@@ -18,7 +18,8 @@
     "generate": "drizzle-kit generate",
     "migrate": "node --env-file-if-exists=../../.env src/migrate.ts",
     "migrate:cloud": "node src/migrate.ts --cloud",
-    "collect": "node src/collect-cli.ts"
+    "collect": "node src/collect-cli.ts",
+    "collect:probe": "node src/collect-probe.ts"
   },
   "dependencies": {
     "@jobflow/core": "workspace:*",

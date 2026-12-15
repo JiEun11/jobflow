@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { and, eq, gt, lte, sql } from 'drizzle-orm'
+import { postingIdentity } from '@jobflow/core/applications'
 import type { NormalizedJob } from '@jobflow/core/posting'
 import { type connectDatabase } from './client.ts'
 import type { BoardResult } from './board-http.ts'
@@ -98,13 +99,20 @@ async function storePosting(tx: Tx, provider: string, board: string, company: st
   return { added: Number(Boolean(created)), revised: Number(revised && !created) }
 }
 
-async function recordBoard(db: Db, claim: Claim, result: BoardResult, provider: keyof typeof adapters, company: string) {
-  await db.transaction(async (tx) => {
+async function recordBoard(db: Db, claim: Claim, result: BoardResult, provider: keyof typeof adapters, company: string, seenUrls: Set<string>) {
+  return db.transaction(async (tx) => {
     await assertLease(tx, claim)
+    let duplicateUrls = 0
     let added = 0
     let revised = 0
     if ('jobs' in result) {
       for (const posting of result.jobs) {
+        const key = postingIdentity(posting.url)
+        if (seenUrls.has(key)) {
+          duplicateUrls++
+          continue
+        }
+        seenUrls.add(key)
         const change = await storePosting(tx, provider, result.board, company, posting)
         added += change.added
         revised += change.revised
@@ -115,6 +123,7 @@ async function recordBoard(db: Db, claim: Claim, result: BoardResult, provider: 
       httpAttempts: result.attempts, added, revised,
       matched: 'jobs' in result ? result.jobs.length : 0, error: 'error' in result ? result.error : null,
     })
+    return { added, revised, duplicateUrls }
   })
 }
 
@@ -127,20 +136,34 @@ async function finish(db: Db, claim: Claim, status: 'success' | 'partial' | 'fai
   })
 }
 
+type BoardMeasurement = {
+  board: string; provider: keyof typeof adapters; status: 'success' | 'failed'; attempts: number; bytesRead: number;
+  elapsedMs: number; listed: number | null; matched: number; added: number; revised: number; duplicateUrls: number; unchanged: number;
+}
+
 export async function collect(db: Db, options: {
   boards: string; additionalBoards?: string; trigger: Trigger; day?: string; request?: typeof fetch;
+  onBoard?: (measurement: BoardMeasurement) => void;
 }) {
   const boards = approvedSources(options.boards, options.additionalBoards)
   const day = collectionDay(options.day, options.trigger)
   const claim = await claimRun(db, day, options.trigger)
   if (typeof claim === 'string') return claim
 
+  const seenUrls = new Set<string>()
   let passed = 0
   try {
     for (const { provider, token, company } of boards) {
+      const started = performance.now()
       const result = await adapters[provider](token, options.request)
-      await recordBoard(db, claim, result, provider, company)
-      if ('jobs' in result) passed++
+      const change = await recordBoard(db, claim, result, provider, company, seenUrls)
+      const ok = 'jobs' in result
+      const matched = ok ? result.jobs.length : 0
+      options.onBoard?.({ provider, board: token, status: ok ? 'success' : 'failed', attempts: result.attempts,
+        bytesRead: result.bytesRead, elapsedMs: Math.round(performance.now() - started),
+        listed: ok ? result.listed : null, matched, ...change,
+        unchanged: matched - change.added - change.revised - change.duplicateUrls })
+      if (ok) passed++
     }
     const status = passed === boards.length ? 'success' : passed > 0 ? 'partial' : 'failed'
     await finish(db, claim, status)

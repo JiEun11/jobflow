@@ -17,6 +17,7 @@
     "owner:init": "pnpm --filter @jobflow/web owner:init",
     "owner:init:cloud": "pnpm --filter @jobflow/web owner:init:cloud",
     "collect": "pnpm --filter @jobflow/db collect",
+    "collect:probe": "pnpm --filter @jobflow/db collect:probe",
     "test": "node --test tests/*.test.mjs",
     "verify": "pnpm lint && pnpm typecheck && pnpm build && pnpm test"
   },
