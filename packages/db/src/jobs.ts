@@ -1,12 +1,14 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm'
+import { greenhousePriorityOffset } from '@jobflow/core/greenhouse'
 import { database } from './client.ts'
 import { collectionRun, job, jobSnapshot } from './schema.ts'
 
 const latest = and(eq(job.id, jobSnapshot.jobId), eq(job.revision, jobSnapshot.revision))
-// Pre-Phase 2B Greenhouse snapshots store a geographic band rather than
-// a composite score. Keep their relative order without rewriting history.
-const postingOrder = sql<number>`case when ${job.provider} = 'greenhouse'
-  then ${jobSnapshot.priority} * 100 + 40 else ${jobSnapshot.priority} end`
+// Keep older Greenhouse snapshots readable alongside ranked snapshots.
+const postingOrder = sql<number>`case when ${job.provider} = 'greenhouse' then
+  case when ${jobSnapshot.priority} < ${greenhousePriorityOffset}
+    then ${jobSnapshot.priority} * 100 + 40 else ${jobSnapshot.priority} - ${greenhousePriorityOffset} end
+  else ${jobSnapshot.priority} end`
 
 export async function jobsOverview() {
   const db = database()

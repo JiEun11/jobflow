@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { postingSignals } from '../packages/core/src/posting.ts'
 import { fetchAshbyBoard, fetchLeverBoard } from '../packages/db/src/public-boards.ts'
-import { approvedSources } from '../packages/db/src/sources.ts'
+import { activeRegistrySources, approvedSources, readBoardRegistry } from '../packages/db/src/sources.ts'
 
 const id = (suffix) => 'c0d9fcbe-3311-4c20-b9fa-' + String(suffix).padStart(12, '0')
 
@@ -44,6 +44,27 @@ test('legacy sources remain valid and new sources share the eight-board pilot li
   assert.throws(() => approvedSources(legacy, JSON.stringify([boards[0], boards[0]])))
   for (const token of ['../outside', 'fixture?redirect', 'fixture..test']) {
     assert.throws(() => approvedSources(legacy, JSON.stringify([{ provider: 'ashby', token, company: 'Fixture' }])))
+  }
+})
+
+test('registry validates every entry and selects only enabled provider and token pairs', () => {
+  const seed = activeRegistrySources(readBoardRegistry())
+  assert.deepEqual(seed.map(({ token }) => token), ['evismart', 'sharegateen', 'badge-group', 'super.com', 'quandri', 'waveapps'])
+  const board = { provider: 'lever', token: 'fixture', company: 'Fixture', careersUrl: 'https://jobs.lever.co/fixture', enabled: true }
+  const disabled = { ...board, token: 'off', enabled: false }
+  const sameToken = { ...board, provider: 'ashby', careersUrl: 'https://jobs.ashbyhq.com/fixture' }
+  assert.deepEqual(approvedSources('', undefined, JSON.stringify([board, disabled, sameToken])), [board, sameToken])
+  assert.throws(() => approvedSources('{"legacy":"Legacy"}', undefined, JSON.stringify([board])), /either/)
+  assert.throws(() => activeRegistrySources(JSON.stringify([board, { ...board, enabled: false }])), /duplicate/)
+  assert.throws(() => activeRegistrySources(JSON.stringify([disabled])), /one to eight/)
+  assert.throws(() => activeRegistrySources(JSON.stringify(Array.from({ length: 9 }, (_, i) =>
+    ({ ...board, token: 'fixture' + i })))), /one to eight/)
+  for (const invalid of [
+    { provider: 'unsupported' }, { enabled: 'true' }, { company: '' }, { token: '../fixture' },
+    { careersUrl: 'http://jobs.lever.co/fixture' }, { careersUrl: 'https://user:secret@example.test/' },
+    { careersUrl: 'https://127.0.0.1/' }, { active: true },
+  ]) {
+    assert.throws(() => activeRegistrySources(JSON.stringify([board, { ...disabled, ...invalid }])), /Invalid board registry/)
   }
 })
 

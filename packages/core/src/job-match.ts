@@ -1,6 +1,6 @@
 import type { Profile } from './profile.ts'
 
-export const matchRuleVersion = 2
+export const matchRuleVersion = 3
 type Status = 'match' | 'mismatch' | 'unknown'
 type Requirement = 'required' | 'preferred' | 'mentioned'
 type Evidence = { source: 'jd' | 'profile'; field: string; excerpt: string; entryId?: string }
@@ -15,8 +15,10 @@ const technologies = [
   ['React', /\breact(?:\.js|js)?\b(?!\s+native\b)/i],
   ['TypeScript', /\btypescript\b/i],
   ['Node.js', /\bnode(?:\.js|js)\b/i],
+  ['Express.js', /\bexpress(?:\.js|js)\b/i],
   ['JavaScript', /\bjavascript\b/i],
   ['Python', /\bpython\b/i],
+  ['Django', /\bdjango\b/i],
   ['Java', /\bjava\b/i],
   ['Next.js', /\bnext(?:\.js|js)\b/i],
   ['PostgreSQL', /\b(?:postgresql|postgres)\b/i],
@@ -38,12 +40,12 @@ const excerpt = (line: string, pattern: RegExp) => {
 }
 
 export function experienceMinimums(jd: string) {
-  const requirement = /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2}|\s*\+)?\s+years?\s+(?:of\s+|in\s+)?(?:[\w#+.-]+[ \t]+){0,8}?(?:experience|development|engineering)\b/gi
-  return lineParts(jd).flatMap((line) => {
-    if (/\b(?:preferred|nice to have|bonus|desirable)\b/i.test(line)) return []
-    return [...line.matchAll(requirement)].map((match) => ({
+  const requirement = /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2}|\s*\+)?\s+years?\s+(?:of\s+|in\s+)?(?:(?:building|developing)\s+\w+|(?:[\w#+.-]+[ \t]+){0,8}?(?:experience|development|engineering))\b/gi
+  return technologyClauses(jd).flatMap(({ text, strength }) => {
+    if (strength === 'preferred') return []
+    return [...text.matchAll(requirement)].map((match) => ({
       years: Number(match[1]),
-      text: line.slice(Math.max(0, match.index - 24), match.index + match[0].length + 115),
+      text: text.slice(Math.max(0, match.index - 24), match.index + match[0].length + 115),
       skillSpecific: technologies.some(([, term]) => term.test(match[0])),
     }))
   }).filter(({ years }) => years > 0 && years <= 50)
@@ -77,7 +79,7 @@ function technologyClauses(jd: string) {
   const preferred = /\b(?:preferred|nice[- ]to[- ]have|bonus|desirable|a plus|optional|an asset)\b/i
   return jd.split(/\n+/).flatMap((raw) => {
     const line = raw.trim()
-    if (/^(?:required(?: (?:skills|qualifications|experience))?|requirements|minimum (?:qualifications|requirements)|must[- ]haves?)\s*:?$/i.test(line)) {
+    if (/^(?:required(?: (?:skills|qualifications|experience))?|requirements|minimum (?:qualifications|requirements)|must[- ]haves?|what (?:we need|you(?:['’]ll)? need)|you thrive here by possessing the following|the right person for this role will have)\s*:?$/i.test(line)) {
       section = 'required'
       return []
     }
@@ -128,15 +130,15 @@ function skillFindings(posting: Posting, profile: Profile): Finding[] {
   return findings.length ? findings : [unknown('Technology', 'No technology in the supported catalog was identified.')]
 }
 
-function yearsFinding(lines: string[], profile: Profile, asOf: string): Finding {
+function yearsFinding(jd: string, profile: Profile, asOf: string): Finding {
   const label = 'Experience'
-  const requirements = experienceMinimums(lines.join('\n'))
+  const requirements = experienceMinimums(jd)
   if (!requirements.length) return unknown(label, 'No clear experience minimum was found.')
   const highest = requirements.reduce((a, b) => a.years >= b.years ? a : b)
   const total = experienceMonths(profile.experiences, asOf)
   const evidence = [jdFact('JD', highest.text), ...total.used.map((entry) => profileFact('Experience period', entry.title + ' · ' + entry.period, entry.id))]
-  if (requirements.some(({ skillSpecific }) => skillSpecific) ||
-      lines.some((line) => /\byears?\b.*\bexperience\s+(?:with|in|using)\b/i.test(line))) {
+  if (requirements.some(({ skillSpecific, text }) => skillSpecific ||
+      /\byears?\b.*\bexperience\s+(?:with|in|using)\b/i.test(text))) {
     return unknown(label, 'Technology-specific tenure needs manual confirmation.', evidence)
   }
   if (total.months >= highest.years * 12) return { label, status: 'match',
@@ -214,7 +216,7 @@ function logistics(posting: Posting, lines: string[], profile: Profile): Finding
 export function analyzeJob(posting: Posting, profile: Profile, asOf: string): JobMatch {
   const lines = lineParts(posting.jd)
   const skills = skillFindings(posting, profile)
-  const years = yearsFinding(lines, profile, asOf)
+  const years = yearsFinding(posting.jd, profile, asOf)
   const location = locationFinding(posting.location, lines, profile)
   const other = logistics(posting, lines, profile)
   const findings = [...skills, years, location, ...other]
@@ -223,6 +225,7 @@ export function analyzeJob(posting: Posting, profile: Profile, asOf: string): Jo
     status === 'match' && evidence.some(({ field }) => field === 'Title'))
   const priority = findings.some(({ status }) => status === 'mismatch') ? 'low'
     : roleSkillMatch && requiredSkills.every(({ status }) => status === 'match') && years.status === 'match' && location.status === 'match' &&
+      other[1].status === 'match' &&
       !other.some(({ status, evidence }) => status === 'unknown' && evidence.length > 0) &&
       !(profile.preferences.sponsorship === 'needed' && other[2].status === 'unknown')
       ? 'priority' : 'review'
