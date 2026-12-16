@@ -78,6 +78,8 @@ The probe needs no database credential and reports requests, response bytes, lis
 
 Listings and matches measure discovery. Confirmed submissions come from Applications. A listing's disappearance does not establish closure, and a match without an explicit authorization or residence requirement remains unverified for the applicant.
 
+To probe a large Greenhouse board without a database, set the one approved board in `JOBFLOW_GREENHOUSE_BOARDS` and run `pnpm collect:probe --greenhouse-list-first`. The list and detail requests share the three-request and 2 MiB limits. The probe reports candidates, fetched JDs, detail failures, and unqueried candidates. A partial result exits nonzero. An explicitly authorized Collector invocation may use the same flag to store verified matches and record partial status. The scheduled Registry workflow uses the regular adapter path.
+
 [Lever Postings API](https://github.com/lever/postings-api) · [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
 
 ## Registry workflow rollout and rollback

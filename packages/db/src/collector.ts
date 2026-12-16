@@ -3,7 +3,7 @@ import { and, eq, gt, lte, sql } from 'drizzle-orm'
 import { postingIdentity } from '@jobflow/core/applications'
 import type { NormalizedJob } from '@jobflow/core/posting'
 import { type connectDatabase } from './client.ts'
-import type { BoardResult } from './board-http.ts'
+import { boardStatus, type BoardResult, type DetailCoverage } from './board-http.ts'
 import { adapters, approvedSources } from './sources.ts'
 import { collectionAttempt, collectionBoard, collectionRun, job, jobSnapshot } from './schema.ts'
 
@@ -119,9 +119,9 @@ async function recordBoard(db: Db, claim: Claim, result: BoardResult, provider: 
       }
     }
     await tx.insert(collectionBoard).values({
-      ...claim, board: provider === 'greenhouse' ? result.board : provider + ':' + result.board, status: 'jobs' in result ? 'success' : 'failed',
+      ...claim, board: provider === 'greenhouse' ? result.board : provider + ':' + result.board, status: boardStatus(result),
       httpAttempts: result.attempts, added, revised,
-      matched: 'jobs' in result ? result.jobs.length : 0, error: 'error' in result ? result.error : null,
+      matched: 'jobs' in result ? result.jobs.length : 0, error: result.error ?? null,
     })
     return { added, revised, duplicateUrls }
   })
@@ -137,12 +137,14 @@ async function finish(db: Db, claim: Claim, status: 'success' | 'partial' | 'fai
 }
 
 type BoardMeasurement = {
-  board: string; provider: keyof typeof adapters; status: 'success' | 'failed'; attempts: number; bytesRead: number;
+  board: string; provider: keyof typeof adapters; status: ReturnType<typeof boardStatus>; attempts: number; bytesRead: number;
   elapsedMs: number; listed: number | null; matched: number; added: number; revised: number; duplicateUrls: number; unchanged: number;
+  details?: DetailCoverage; reason?: string;
 }
 
 export async function collect(db: Db, options: {
   boards: string; additionalBoards?: string; registry?: string; trigger: Trigger; day?: string; request?: typeof fetch;
+  greenhouseListFirst?: boolean;
   onBoard?: (measurement: BoardMeasurement) => void;
 }) {
   const boards = approvedSources(options.boards, options.additionalBoards, options.registry)
@@ -151,21 +153,25 @@ export async function collect(db: Db, options: {
   if (typeof claim === 'string') return claim
 
   const seenUrls = new Set<string>()
-  let passed = 0
+  let succeeded = 0
+  let partial = 0
   try {
     for (const { provider, token, company } of boards) {
       const started = performance.now()
-      const result = await adapters[provider](token, options.request)
+      const result = provider === 'greenhouse'
+        ? await adapters.greenhouse(token, options.request, undefined, options.greenhouseListFirst)
+        : await adapters[provider](token, options.request)
       const change = await recordBoard(db, claim, result, provider, company, seenUrls)
-      const ok = 'jobs' in result
-      const matched = ok ? result.jobs.length : 0
-      options.onBoard?.({ provider, board: token, status: ok ? 'success' : 'failed', attempts: result.attempts,
+      const status = boardStatus(result)
+      const matched = 'jobs' in result ? result.jobs.length : 0
+      options.onBoard?.({ provider, board: token, status, attempts: result.attempts,
         bytesRead: result.bytesRead, elapsedMs: Math.round(performance.now() - started),
-        listed: ok ? result.listed : null, matched, ...change,
+        listed: result.listed ?? null, matched, ...change, details: result.details, reason: result.error,
         unchanged: matched - change.added - change.revised - change.duplicateUrls })
-      if (ok) passed++
+      if (status === 'success') succeeded++
+      if (status === 'partial') partial++
     }
-    const status = passed === boards.length ? 'success' : passed > 0 ? 'partial' : 'failed'
+    const status = succeeded === boards.length ? 'success' : succeeded + partial > 0 ? 'partial' : 'failed'
     await finish(db, claim, status)
     return status
   } catch {

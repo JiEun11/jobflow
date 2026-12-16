@@ -98,3 +98,78 @@ test('Greenhouse ranks senior roles in the target experience range ahead of high
   const result = await fetchGreenhouseBoard('fixture', async () => Response.json({ jobs, meta: { total: jobs.length } }))
   assert.deepEqual(result.jobs.sort((a, b) => a.priority - b.priority).map(({ externalId }) => externalId), ['3', '2', '1'])
 })
+
+const lightweightJob = (id, title, location) => ({
+  id, title, location: { name: location }, absolute_url: 'https://example.test/jobs/' + id,
+})
+
+test('large Greenhouse boards prioritize Canadian details within the shared three-request budget', async () => {
+  const jobs = [
+    lightweightJob(1, 'Full Stack Engineer', 'Vancouver, WA'),
+    lightweightJob(2, 'Full Stack Engineer', 'Toronto, ON'),
+    lightweightJob(3, 'Full Stack Engineer', 'Canada Remote'),
+    lightweightJob(4, 'Frontend Engineer', 'Vancouver, BC'),
+    lightweightJob(5, 'Staff Full Stack Engineer', 'Remote Canada'),
+    ...Array.from({ length: 215 }, (_, i) => lightweightJob(i + 6, 'Sales Associate', 'Canada Remote')),
+  ]
+  const calls = []
+  const actual = await fetchGreenhouseBoard('fixture', async (url, { signal }) => {
+    assert.ok(signal instanceof AbortSignal)
+    const path = new URL(url)
+    assert.equal(path.search, '')
+    calls.push(path.pathname.split('/').at(-1))
+    if (calls.length === 1) return Response.json({ jobs, meta: { total: 220 } })
+    const job = jobs.find(({ id }) => String(id) === calls.at(-1))
+    return Response.json({ ...job, content: 'React and TypeScript, 4+ years building web apps.' })
+  }, undefined, true)
+  assert.deepEqual(calls, ['jobs', '4', '3'])
+  assert.equal(actual.listed, 220)
+  assert.equal(actual.attempts, 3)
+  assert.equal(actual.error, 'request_budget')
+  assert.deepEqual(actual.details, { candidates: 4, jdFetched: 2, detailFailures: 0, unqueried: 2 })
+  assert.deepEqual(actual.jobs.map(({ externalId }) => externalId), ['4', '3'])
+})
+
+test('large Greenhouse boards separate broken or missing JD details from final nonmatches', async () => {
+  const jobs = [lightweightJob(1, 'Frontend Engineer', 'Vancouver, BC'), lightweightJob(2, 'Full Stack Engineer', 'Remote Canada')]
+  for (const firstDetail of [Response.json({ ...jobs[0], content: '<p> </p>' }), new Response(null, { status: 404 }),
+    Response.json({ ...jobs[0], id: 999, content: 'React' })]) {
+    const result = await fetchGreenhouseBoard('fixture', async (url) => {
+      if (url.endsWith('/jobs')) return Response.json({ jobs, meta: { total: jobs.length } })
+      if (url.endsWith('/1')) return firstDetail
+      return Response.json({ ...jobs[1], content: 'Build APIs with Node.js.' })
+    }, undefined, true)
+    assert.equal(result.jobs.length, 1)
+    assert.deepEqual(result.details, { candidates: 2, jdFetched: 1, detailFailures: 1, unqueried: 0 })
+    assert.ok(['invalid_response', 'board_rejected'].includes(result.error))
+  }
+  const nonmatch = await fetchGreenhouseBoard('fixture', async (url) => url.endsWith('/jobs')
+    ? Response.json({ jobs: [jobs[0]], meta: { total: 1 } })
+    : Response.json({ ...jobs[0], content: 'Vue only.' }), undefined, true)
+  assert.deepEqual(nonmatch.jobs, [])
+  assert.equal(nonmatch.details.jdFetched, 1)
+  assert.equal(nonmatch.error, undefined)
+})
+
+test('large Greenhouse boards share the byte cap and stop after a long Retry-After', async () => {
+  const jobs = [lightweightJob(1, 'Full Stack Engineer', 'Vancouver, BC'), lightweightJob(2, 'Full Stack Engineer', 'Remote Canada')]
+  const listing = { jobs, meta: { total: jobs.length } }
+  const bytes = await fetchGreenhouseBoard('fixture', async (url) => {
+    if (url.endsWith('/jobs')) return Response.json({ ...listing, padding: ' '.repeat(2 * 1024 * 1024 - 1_500) })
+    assert.ok(url.endsWith('/1'))
+    return Response.json({ ...jobs[0], content: 'a'.repeat(2_000) })
+  }, undefined, true)
+  assert.equal(bytes.attempts, 2)
+  assert.equal(bytes.error, 'invalid_response')
+  assert.equal(bytes.details.unqueried, 1)
+  assert.equal('jobs' in bytes, false)
+
+  const rateLimited = await fetchGreenhouseBoard('fixture', async (url) => {
+    if (url.endsWith('/jobs')) return Response.json(listing)
+    assert.ok(url.endsWith('/1'))
+    return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+  }, undefined, true)
+  assert.equal(rateLimited.error, 'rate_limit')
+  assert.equal(rateLimited.attempts, 2)
+  assert.equal(rateLimited.details.unqueried, 1)
+})

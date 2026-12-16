@@ -6,7 +6,7 @@ export { matchPosting } from './posting.ts'
 // Older Greenhouse snapshots contain only the geographic band (0–2).
 export const greenhousePriorityOffset = 1_000
 
-const posting = z.object({
+export const greenhousePosting = z.object({
   id: z.number().int().positive(),
   title: z.string().trim().min(1).max(240),
   location: z.object({ name: z.string().trim().max(400) }),
@@ -14,11 +14,11 @@ const posting = z.object({
   absolute_url: z.string().max(2048),
 })
 export const greenhousePayload = z.object({
-  jobs: z.array(posting).max(500),
+  jobs: z.array(greenhousePosting).max(500),
   meta: z.object({ total: z.number().int().nonnegative() }),
 })
 
-export function normalizeGreenhouse(raw: z.infer<typeof posting>): NormalizedJob | null {
+export function normalizeGreenhouse(raw: z.infer<typeof greenhousePosting>): NormalizedJob | null {
   const url = postingUrl(raw.absolute_url)
   if (!url) return null
   const { title, location: { name: location } } = raw
