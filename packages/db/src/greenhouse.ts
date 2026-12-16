@@ -1,6 +1,8 @@
 import { greenhousePayload, normalizeGreenhouse } from '@jobflow/core/greenhouse'
 import { boardBudget, requestBoardJson, type BoardResult } from './board-http.ts'
 
+export const validGreenhouseBoard = (token: string) => /^[a-z][a-z0-9_-]{0,79}$/.test(token)
+
 export function approvedBoards(value: string | undefined) {
   const invalid = () => new Error('Set one to five approved Greenhouse board tokens and company names.')
   let input: unknown
@@ -9,7 +11,7 @@ export function approvedBoards(value: string | undefined) {
   const entries = Object.entries(input)
   if (!entries.length || entries.length > 5) throw invalid()
   return entries.map(([token, name]) => {
-    if (!/^[a-z][a-z0-9_-]{0,79}$/.test(token) || typeof name !== 'string' ||
+    if (!validGreenhouseBoard(token) || typeof name !== 'string' ||
         !name.trim() || name.length > 120 || /[\u0000-\u001f\u007f]/.test(name)) throw invalid()
     return { token, company: name.trim() }
   })
@@ -17,7 +19,7 @@ export function approvedBoards(value: string | undefined) {
 
 export async function fetchGreenhouseBoard(board: string, request = fetch,
   pause?: (ms: number) => Promise<void>): Promise<BoardResult> {
-  if (!/^[a-z][a-z0-9_-]{0,79}$/.test(board)) throw new Error('Invalid board token.')
+  if (!validGreenhouseBoard(board)) throw new Error('Invalid board token.')
   const budget = boardBudget()
   const url = 'https://boards-api.greenhouse.io/v1/boards/' + encodeURIComponent(board) + '/jobs?content=true'
   const response = await requestBoardJson(url, budget, request, pause)

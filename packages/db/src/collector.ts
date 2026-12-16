@@ -142,10 +142,10 @@ type BoardMeasurement = {
 }
 
 export async function collect(db: Db, options: {
-  boards: string; additionalBoards?: string; trigger: Trigger; day?: string; request?: typeof fetch;
+  boards: string; additionalBoards?: string; registry?: string; trigger: Trigger; day?: string; request?: typeof fetch;
   onBoard?: (measurement: BoardMeasurement) => void;
 }) {
-  const boards = approvedSources(options.boards, options.additionalBoards)
+  const boards = approvedSources(options.boards, options.additionalBoards, options.registry)
   const day = collectionDay(options.day, options.trigger)
   const claim = await claimRun(db, day, options.trigger)
   if (typeof claim === 'string') return claim

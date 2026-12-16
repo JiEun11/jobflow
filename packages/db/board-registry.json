@@ -1,0 +1,8 @@
+[
+  {"provider":"greenhouse","token":"evismart","company":"EviSmart","careersUrl":"https://job-boards.greenhouse.io/evismart","enabled":true},
+  {"provider":"greenhouse","token":"sharegateen","company":"ShareGate","careersUrl":"https://job-boards.greenhouse.io/sharegateen","enabled":true},
+  {"provider":"lever","token":"badge-group","company":"Badge","careersUrl":"https://jobs.lever.co/badge-group","enabled":true},
+  {"provider":"ashby","token":"super.com","company":"Super.com","careersUrl":"https://jobs.ashbyhq.com/super.com","enabled":true},
+  {"provider":"lever","token":"quandri","company":"Quandri","careersUrl":"https://jobs.lever.co/quandri","enabled":true},
+  {"provider":"lever","token":"waveapps","company":"Wave","careersUrl":"https://jobs.lever.co/waveapps","enabled":true}
+]

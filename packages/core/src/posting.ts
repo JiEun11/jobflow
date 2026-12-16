@@ -1,3 +1,5 @@
+import { experienceMinimums } from './job-match.ts'
+
 const entities: Record<string, string> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', rsquo: '’',
 }
@@ -61,9 +63,7 @@ export function postingUrl(rawUrl: string) {
 }
 
 export function postingSignals(title: string, jd: string) {
-  const minYears = Array.from(jd.matchAll(
-    /\b(\d{1,2})(?:\s*(?:[–-]|to)\s*\d{1,2}|\s*\+)?\s+years?\b[^.\n]{0,65}\b(?:experience|development|engineering)\b/gi,
-  ), (match) => Number(match[1]))
+  const minYears = experienceMinimums(jd).map(({ years }) => years)
   const years = minYears.length ? Math.max(...minYears) : null
   const skills = [
     [/\breact(?:\.js|js)?\b/i, 'React'],
@@ -100,9 +100,12 @@ export function rankedPublicPosting(input: Omit<NormalizedJob, 'priority'>, work
     return best === null ? region : Math.min(region, best)
   }, null)
   if (geography === null || !jd) return null
+  return { ...input, priority: postingPriority(geography, title, jd) }
+}
+
+export function postingPriority(geography: number, title: string, jd: string) {
   const { years, skills } = postingSignals(title, jd)
-  // Four verified years is the initial preference. A five-year minimum is
-  // surfaced, with a lower rank than roles whose stated minimum is met.
+  // Favor the target 3–6 year band, with 3–4 years first.
   const experienceRank = years === 3 || years === 4 ? 0 : years === 5 || years === 6 ? 1 : years === null || years < 3 ? 2 : 3
-  return { ...input, priority: geography * 100 + experienceRank * 10 + 4 - skills.length }
+  return geography * 100 + experienceRank * 10 + 4 - skills.length
 }

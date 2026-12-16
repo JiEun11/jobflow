@@ -543,11 +543,12 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
         }), 'already_collected')
 
         const measurements = []
+        const registry = ['pilot-one', 'pilot-off', 'pilot-two'].map((token) => ({
+          provider: 'lever', token, company: 'Pilot Fixture',
+          careersUrl: 'https://jobs.lever.co/' + token, enabled: token !== 'pilot-off',
+        }))
         const duplicateScope = {
-          ...scope, day: '2020-01-05', additionalBoards: JSON.stringify([
-            { provider: 'lever', token: 'pilot-one', company: 'Pilot One' },
-            { provider: 'lever', token: 'pilot-two', company: 'Pilot Two' },
-          ]),
+          boards: '', trigger: 'manual', day: '2020-01-05', registry: JSON.stringify(registry),
         }
         const samePosting = async (url) => Response.json([{
           id: url.includes('/pilot-one/') ? externalId : 'c0d9fcbe-3311-4c20-b9fa-000000000005',
@@ -560,7 +561,12 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
         }), 'success')
         assert.deepEqual(measurements.map(({ listed, matched, added, duplicateUrls, unchanged }) =>
           [listed, matched, added, duplicateUrls, unchanged]), [[1, 1, 1, 0, 0], [1, 1, 0, 1, 0]])
+        assert.deepEqual(measurements.map(({ board }) => board), ['pilot-one', 'pilot-two'])
+        assert.ok(measurements.every(({ attempts, bytesRead }) => attempts === 1 && bytesRead > 0))
         assert.equal(sql("select count(*) from jobflow_collection.job where board in ('pilot-one','pilot-two')"), '1')
+        assert.equal(await collect(connection.db, { ...duplicateScope, request: async () => {
+          assert.fail('registry replay must not make any requests')
+        } }), 'already_collected')
       } finally {
         await connection.pool.end()
       }

@@ -73,7 +73,7 @@ test('Greenhouse retries bounded transient failures and sanitizes accepted fixtu
   assert.deepEqual(wait, [1000])
   assert.equal(result.attempts, 2)
   assert.equal(result.jobs[0].jd, 'React & TypeScript')
-  assert.equal(result.jobs[0].priority, 0)
+  assert.equal(result.jobs[0].priority, 1022)
 
   const exhausted = await fetchGreenhouseBoard('fixture', async () =>
     new Response(null, { status: 503 }), async () => {})
@@ -87,4 +87,14 @@ test('Greenhouse retries bounded transient failures and sanitizes accepted fixtu
   const oversized = await fetchGreenhouseBoard('fixture', async () =>
     new Response('ignored', { headers: { 'Content-Length': '3000000' } }))
   assert.equal(oversized.error, 'invalid_response')
+})
+
+test('Greenhouse ranks senior roles in the target experience range ahead of higher requirements', async () => {
+  const jobs = [8, 6, 3].map((years, index) => ({
+    id: index + 1, title: 'Senior Full Stack Engineer', location: { name: 'Vancouver, BC' },
+    absolute_url: 'https://example.test/job/' + index,
+    content: '<p>' + years + '+ years building production apps using React and Node.js.</p>',
+  }))
+  const result = await fetchGreenhouseBoard('fixture', async () => Response.json({ jobs, meta: { total: jobs.length } }))
+  assert.deepEqual(result.jobs.sort((a, b) => a.priority - b.priority).map(({ externalId }) => externalId), ['3', '2', '1'])
 })

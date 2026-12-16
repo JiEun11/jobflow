@@ -1,7 +1,10 @@
 import { z } from 'zod'
-import { matchPosting, plainText, postingUrl, type NormalizedJob } from './posting.ts'
+import { matchPosting, plainText, postingPriority, postingUrl, type NormalizedJob } from './posting.ts'
 
 export { matchPosting } from './posting.ts'
+
+// Older Greenhouse snapshots contain only the geographic band (0–2).
+export const greenhousePriorityOffset = 1_000
 
 const posting = z.object({
   id: z.number().int().positive(),
@@ -20,7 +23,9 @@ export function normalizeGreenhouse(raw: z.infer<typeof posting>): NormalizedJob
   if (!url) return null
   const { title, location: { name: location } } = raw
   const jd = plainText(raw.content ?? '')
-  const priority = matchPosting(title, location, jd)
-  if (!jd || priority === null) return null
-  return { externalId: String(raw.id), title, location, url, jd, priority }
+  const geography = matchPosting(title, location, jd)
+  if (!jd || geography === null) return null
+  const region = geography < 2 || /\bremote\b/i.test(location) ? geography : 3
+  return { externalId: String(raw.id), title, location, url, jd,
+    priority: greenhousePriorityOffset + postingPriority(region, title, jd) }
 }

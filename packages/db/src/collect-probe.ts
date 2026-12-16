@@ -1,10 +1,13 @@
 import { postingIdentity } from '@jobflow/core/applications'
 import { postingSignals } from '@jobflow/core/posting'
-import { adapters, approvedSources } from './sources.ts'
+import { adapters, approvedSources, readBoardRegistry } from './sources.ts'
 
 // Fetch the same bounded public endpoints as the collector, without opening a database connection.
 async function run() {
-  const boards = approvedSources(process.env.JOBFLOW_GREENHOUSE_BOARDS ?? '', process.env.JOBFLOW_ADDITIONAL_BOARDS)
+  const greenhouse = process.env.JOBFLOW_GREENHOUSE_BOARDS ?? ''
+  const additional = process.env.JOBFLOW_ADDITIONAL_BOARDS
+  const registry = greenhouse || additional ? undefined : readBoardRegistry()
+  const boards = approvedSources(greenhouse, additional, registry)
   const seen = new Set<string>()
   for (const { provider, token, company } of boards) {
     const started = performance.now()
