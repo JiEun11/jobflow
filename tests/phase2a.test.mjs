@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { webEnvironment, pdfEnabled } from '../apps/web/src/server/environment.ts'
 import { neonConnectionString } from '../packages/db/src/neon.ts'
 import { approvedBoards, fetchGreenhouseBoard } from '../packages/db/src/greenhouse.ts'
+import { greenhouseProgressFile } from '../packages/db/src/greenhouse-progress.ts'
 import { collectionDay, seoulDay } from '../packages/db/src/collector.ts'
 import { matchPosting } from '../packages/core/src/greenhouse.ts'
 
@@ -172,4 +176,66 @@ test('large Greenhouse boards share the byte cap and stop after a long Retry-Aft
   assert.equal(rateLimited.error, 'rate_limit')
   assert.equal(rateLimited.attempts, 2)
   assert.equal(rateLimited.details.unqueried, 1)
+})
+
+test('Greenhouse Probe checkpoints process new and unqueried IDs ahead of old failures', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'jobflow-greenhouse-progress-'))
+  const path = join(directory, 'progress.json')
+  const firstVersion = '2026-12-16T00:00:00Z'
+  const posting = (id, updated_at = firstVersion) =>
+    ({ ...lightweightJob(id, 'Full Stack Engineer', 'Remote Canada'), updated_at })
+  const run = async (jobs, failed = []) => {
+    const store = greenhouseProgressFile(path, 'probe')
+    const progress = store.load('fixture')
+    const calls = []
+    const result = await fetchGreenhouseBoard('fixture', async (url) => {
+      if (url.endsWith('/jobs')) return Response.json({ jobs, meta: { total: jobs.length } })
+      const id = Number(url.split('/').at(-1))
+      calls.push(id)
+      if (failed.includes(id)) return new Response(null, { status: 404 })
+      return Response.json({ ...jobs.find((job) => job.id === id), content: 'React and Node.js.' })
+    }, undefined, true, progress)
+    store.save('fixture', progress)
+    return { result, calls }
+  }
+  try {
+    const first = await run([posting(4), posting(3), posting(2)], [2])
+    assert.deepEqual(first.calls, [2, 3])
+    assert.equal(first.result.error, 'board_rejected')
+    assert.deepEqual(first.result.details, { candidates: 3, jdFetched: 1, detailFailures: 1, unqueried: 1, alreadyFetched: 0 })
+    assert.throws(() => greenhouseProgressFile(path, 'collector'), /separate progress file/)
+
+    const second = await run([posting(2), posting(4), posting(1), posting(3)])
+    assert.deepEqual(second.calls, [1, 4])
+    assert.equal(second.result.error, 'request_budget')
+    assert.equal(second.result.details.alreadyFetched, 1)
+
+    const third = await run([posting(4), posting(3, '2026-12-16T01:00:00Z'), posting(1), posting(2)])
+    assert.deepEqual(third.calls, [3, 2])
+    assert.equal(third.result.error, undefined)
+    const complete = await run([posting(4), posting(1), posting(2), posting(3, '2026-12-16T01:00:00Z')])
+    assert.deepEqual(complete.calls, [])
+    assert.equal(complete.result.attempts, 1)
+    assert.equal(complete.result.details.alreadyFetched, 4)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('Greenhouse checkpoints bootstrap when absent and preserve corrupt input for diagnosis', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'jobflow-greenhouse-corrupt-'))
+  const path = join(directory, 'progress.json')
+  try {
+    assert.equal(greenhouseProgressFile(path, 'collector').load('fixture').size, 0)
+    for (const invalid of [
+      '{"format":',
+      JSON.stringify({ format: 1, mode: 'collector', boards: [['fixture', [[1, { version: 'old', failures: -1 }]]]] }),
+    ]) {
+      writeFileSync(path, invalid)
+      assert.throws(() => greenhouseProgressFile(path, 'collector'))
+      assert.equal(readFileSync(path, 'utf8'), invalid)
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })

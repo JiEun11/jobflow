@@ -6,7 +6,7 @@ const timeout = 10_000
 const maxRetryWait = 10_000
 
 export type Failure = 'timeout' | 'network' | 'rate_limit' | 'provider_error' | 'invalid_response' | 'board_rejected' | 'request_budget'
-export type DetailCoverage = { candidates: number; jdFetched: number; detailFailures: number; unqueried: number }
+export type DetailCoverage = { candidates: number; jdFetched: number; detailFailures: number; unqueried: number; alreadyFetched?: number }
 export type BoardResult = { board: string; attempts: number; bytesRead: number; details?: DetailCoverage; error?: Failure } & (
   { jobs: NormalizedJob[]; listed: number } | { error: Failure; listed?: number }
 )

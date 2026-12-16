@@ -80,6 +80,8 @@ Listings and matches measure discovery. Confirmed submissions come from Applicat
 
 To probe a large Greenhouse board without a database, set the one approved board in `JOBFLOW_GREENHOUSE_BOARDS` and run `pnpm collect:probe --greenhouse-list-first`. The list and detail requests share the three-request and 2 MiB limits. The probe reports candidates, fetched JDs, detail failures, and unqueried candidates. A partial result exits nonzero. An explicitly authorized Collector invocation may use the same flag to store verified matches and record partial status. The scheduled Registry workflow uses the regular adapter path.
 
+Set `JOBFLOW_GREENHOUSE_PROGRESS_FILE` to a writable path outside Git and reuse it across serial list-first runs. Use separate files for the Probe and each Collector database. The checkpoint records board, posting ID, source revision, and failed attempts. New or changed listings take precedence over prior failed details. When a posting has no source revision, its checkpoint is valid through the current UTC day. The Collector saves progress after storing that board's result. A completed Seoul date remains closed to replay. A partial date can resume under the existing lease. With a checkpoint, the Collector returns exit code 2 for partial coverage. Reset the Collector checkpoint if its database is replaced or restored. Before enabling this mode in GitHub Actions, restore the checkpoint before each run and persist it even when the exit code is 2. Report exit code 2 as incomplete and keep it distinct from both completion and execution failure.
+
 [Lever Postings API](https://github.com/lever/postings-api) · [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
 
 ## Registry workflow rollout and rollback

@@ -2,6 +2,7 @@ import { postingIdentity } from '@jobflow/core/applications'
 import { postingSignals } from '@jobflow/core/posting'
 import { adapters, approvedSources, readBoardRegistry } from './sources.ts'
 import { boardStatus } from './board-http.ts'
+import { greenhouseProgressFile } from './greenhouse-progress.ts'
 
 // Fetch the same bounded public endpoints as the collector, without opening a database connection.
 async function run() {
@@ -9,12 +10,18 @@ async function run() {
   const additional = process.env.JOBFLOW_ADDITIONAL_BOARDS
   const registry = greenhouse || additional ? undefined : readBoardRegistry()
   const boards = approvedSources(greenhouse, additional, registry)
+  const listFirst = process.argv.includes('--greenhouse-list-first')
+  const progressPath = process.env.JOBFLOW_GREENHOUSE_PROGRESS_FILE
+  if (progressPath && !listFirst) throw new Error('Greenhouse progress requires list-first mode.')
+  const progressStore = progressPath ? greenhouseProgressFile(progressPath, 'probe') : undefined
   const seen = new Set<string>()
   for (const { provider, token, company } of boards) {
     const started = performance.now()
+    const progress = provider === 'greenhouse' ? progressStore?.load(token) : undefined
     const result = provider === 'greenhouse'
-      ? await adapters.greenhouse(token, undefined, undefined, process.argv.includes('--greenhouse-list-first'))
+      ? await adapters.greenhouse(token, undefined, undefined, listFirst, progress)
       : await adapters[provider](token)
+    if (progress && result.details) progressStore?.save(token, progress)
     const status = boardStatus(result)
     const common = { provider, token, company, attempts: result.attempts, bytesRead: result.bytesRead,
       elapsedMs: Math.round(performance.now() - started), status, listed: result.listed,

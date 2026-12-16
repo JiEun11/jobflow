@@ -11,6 +11,7 @@ export const greenhousePosting = z.object({
   title: z.string().trim().min(1).max(240),
   location: z.object({ name: z.string().trim().max(400) }),
   content: z.string().max(96_000).optional(),
+  updated_at: z.string().max(100).optional(),
   absolute_url: z.string().max(2048),
 })
 export const greenhousePayload = z.object({
