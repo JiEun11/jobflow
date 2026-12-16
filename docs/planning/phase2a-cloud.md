@@ -74,8 +74,14 @@ All sources share a maximum of eight boards per run, three HTTP requests per boa
 
 Before approving more boards, edit [the board registry](../../packages/db/board-registry.json) and run `pnpm collect:probe` with the legacy board variables unset. The registry requires a provider, token, company, HTTPS careers URL and boolean enabled flag for each entry. Provider and token are unique even for disabled entries. Only enabled entries count toward the eight-board run limit. The careers URL is metadata. Requests go through the adapter's fixed ATS endpoint.
 
-The probe needs no database credential and reports requests, response bytes, listings, matched JDs, canonical URL duplicates and runtime per board. Set the legacy board variables to probe a one-off configuration. A separately authorized Collector invocation can select the registry with `pnpm collect --registry` and both board variables unset. The scheduled workflow continues to use its environment variables. Compare probe measurements with stored counts, board failures, and cloud usage before expanding the schedule. The collector logs URL duplicates within a run separately from unchanged saved jobs.
+The probe needs no database credential and reports requests, response bytes, listings, matched JDs, canonical URL duplicates and runtime per board. Set the legacy board variables to probe a one-off configuration. Compare probe measurements with stored counts, board failures, and cloud usage before expanding the schedule. The collector logs URL duplicates within a run separately from unchanged saved jobs.
 
 Listings and matches measure discovery. Confirmed submissions come from Applications. A listing's disappearance does not establish closure, and a match without an explicit authorization or residence requirement remains unverified for the applicant.
 
 [Lever Postings API](https://github.com/lever/postings-api) · [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
+
+## Registry workflow rollout and rollback
+
+When the Registry workflow change reaches `main`, scheduled runs and manual dispatches use `pnpm collect --registry` with both legacy board variables omitted from the Collector step. Keep their stored values in the GitHub environment for rollback. After rollout, check that the next scheduled run uses the expected commit and reports the six boards in Registry order. If it reports `already_collected`, the date is already complete and the run provides no new per-board results.
+
+To roll back, revert the workflow change to restore `pnpm collect` and pass `JOBFLOW_GREENHOUSE_BOARDS` and `JOBFLOW_ADDITIONAL_BOARDS` to the Collector step. Verify that the stored values still list the intended boards before the next run. Apply the rollback on `main` through the normal review process. Collection history, occurrence keys, and existing records stay in place.
