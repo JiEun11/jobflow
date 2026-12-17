@@ -1,0 +1,104 @@
+name: Checkpoint validation
+
+on:
+  push:
+    branches: [feat/phase5-checkpoint-workflow]
+  pull_request:
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: jobflow-synthetic-checkpoint-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  isolated:
+    name: ${{ github.event_name == 'push' && 'Produce synthetic checkpoint' || 'Resume synthetic checkpoint' }}
+    if: >-
+      github.ref == 'refs/heads/feat/phase5-checkpoint-workflow' ||
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'feat/phase5-checkpoint-workflow')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install pinned dependencies
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare fixture paths and verify negative cases
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/synthetic-checkpoint"
+          echo "JOBFLOW_GREENHOUSE_PROGRESS_FILE=$RUNNER_TEMP/synthetic-checkpoint/greenhouse-progress.json" >> "$GITHUB_ENV"
+          echo "CHECKPOINT_TEST_DUMP=$RUNNER_TEMP/synthetic-checkpoint/synthetic-db.dump" >> "$GITHUB_ENV"
+          PYTHONPATH=ops/collector python3 tests/checkpoint-workflow.test.py
+      - name: Produce partial result in an isolated database
+        id: produce
+        if: github.event_name == 'push'
+        run: |
+          code=0
+          bash tests/fixtures/checkpoint-run.sh produce || code=$?
+          if [[ $code != 2 ]]; then
+            echo "::error::Expected partial result with exit 2, got $code."
+            exit 1
+          fi
+          echo 'partial=true' >> "$GITHUB_OUTPUT"
+      - name: Preserve synthetic checkpoint
+        id: checkpoint
+        if: steps.produce.outputs.partial == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: synthetic-greenhouse-checkpoint-${{ github.run_attempt }}
+          path: ${{ env.JOBFLOW_GREENHOUSE_PROGRESS_FILE }}
+          if-no-files-found: error
+          retention-days: 2
+      - name: Preserve synthetic DB state
+        id: database
+        if: steps.produce.outputs.partial == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: synthetic-checkpoint-db-${{ github.run_attempt }}
+          path: ${{ env.CHECKPOINT_TEST_DUMP }}
+          if-no-files-found: error
+          retention-days: 2
+      - name: Verify expected partial result and both uploads
+        if: steps.produce.outputs.partial == 'true'
+        env:
+          CHECKPOINT_ARTIFACT_ID: ${{ steps.checkpoint.outputs.artifact-id }}
+          DATABASE_ARTIFACT_ID: ${{ steps.database.outputs.artifact-id }}
+        run: |
+          test -n "$CHECKPOINT_ARTIFACT_ID"
+          test -n "$DATABASE_ARTIFACT_ID"
+          echo 'Verified the expected Collector exit 2 and both synthetic artifact uploads.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify and restore the prior run checkpoint
+        id: restore
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKPOINT_TEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: PYTHONPATH=ops/collector python3 tests/fixtures/checkpoint-actions.py
+      - name: Restore synthetic DB and resume on this runner
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_ID: ${{ steps.restore.outputs.producer }}
+          PRODUCER_ATTEMPT: ${{ steps.restore.outputs.attempt }}
+        run: |
+          gh run download "$PRODUCER_ID" --name "synthetic-checkpoint-db-$PRODUCER_ATTEMPT" --dir "$(dirname "$CHECKPOINT_TEST_DUMP")"
+          unset GH_TOKEN
+          bash tests/fixtures/checkpoint-run.sh resume
