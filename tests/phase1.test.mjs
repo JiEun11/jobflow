@@ -597,6 +597,27 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
         assert.equal(sql("select count(*) from jobflow_collection.job where board = 'large-fixture'"), '1')
         assert.equal(sql("select count(*) from jobflow_collection.job_snapshot s join jobflow_collection.job j on j.id=s.job_id where j.board = 'large-fixture'"), '1')
         assert.equal(sql("select count(*) from jobflow_collection.board_result where board = 'large-fixture' and status = 'partial' and matched = 1"), '2')
+
+        let progress = new Map()
+        const resumeJobs = postings.map((job) => ({
+          ...job, absolute_url: 'https://example.test/resume-fixture/' + job.id, updated_at: '2026-12-16T00:00:00Z',
+        }))
+        const calls = []
+        const resumable = {
+          ...options, boards: '{"resume-fixture":"Resume Fixture"}', day: '2020-01-07',
+          greenhouseProgress: { load: () => new Map(progress), save: (_board, next) => { progress = next } },
+          request: async (url) => {
+            if (url.endsWith('/jobs')) return Response.json({ jobs: resumeJobs, meta: { total: 3 } })
+            const id = Number(url.split('/').at(-1))
+            calls.push(id)
+            return Response.json({ ...resumeJobs.find((job) => job.id === id), content: 'React and Node.js.' })
+          },
+        }
+        assert.equal(await collect(connection.db, resumable), 'partial')
+        assert.equal(await collect(connection.db, resumable), 'success')
+        assert.equal(await collect(connection.db, resumable), 'already_collected')
+        assert.deepEqual(calls, [1, 2, 3])
+        assert.equal(sql("select count(*) from jobflow_collection.job where board = 'resume-fixture'"), '3')
       } finally {
         await connection.pool.end()
       }

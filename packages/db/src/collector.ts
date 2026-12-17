@@ -4,6 +4,7 @@ import { postingIdentity } from '@jobflow/core/applications'
 import type { NormalizedJob } from '@jobflow/core/posting'
 import { type connectDatabase } from './client.ts'
 import { boardStatus, type BoardResult, type DetailCoverage } from './board-http.ts'
+import type { GreenhouseProgressStore } from './greenhouse-progress.ts'
 import { adapters, approvedSources } from './sources.ts'
 import { collectionAttempt, collectionBoard, collectionRun, job, jobSnapshot } from './schema.ts'
 
@@ -145,6 +146,7 @@ type BoardMeasurement = {
 export async function collect(db: Db, options: {
   boards: string; additionalBoards?: string; registry?: string; trigger: Trigger; day?: string; request?: typeof fetch;
   greenhouseListFirst?: boolean;
+  greenhouseProgress?: GreenhouseProgressStore;
   onBoard?: (measurement: BoardMeasurement) => void;
 }) {
   const boards = approvedSources(options.boards, options.additionalBoards, options.registry)
@@ -158,10 +160,12 @@ export async function collect(db: Db, options: {
   try {
     for (const { provider, token, company } of boards) {
       const started = performance.now()
+      const progress = provider === 'greenhouse' ? options.greenhouseProgress?.load(token) : undefined
       const result = provider === 'greenhouse'
-        ? await adapters.greenhouse(token, options.request, undefined, options.greenhouseListFirst)
+        ? await adapters.greenhouse(token, options.request, undefined, options.greenhouseListFirst, progress)
         : await adapters[provider](token, options.request)
       const change = await recordBoard(db, claim, result, provider, company, seenUrls)
+      if (progress && result.details) options.greenhouseProgress?.save(token, progress)
       const status = boardStatus(result)
       const matched = 'jobs' in result ? result.jobs.length : 0
       options.onBoard?.({ provider, board: token, status, attempts: result.attempts,
