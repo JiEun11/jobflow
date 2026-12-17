@@ -11,11 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: jobflow-synthetic-checkpoint
+  group: jobflow-synthetic-checkpoint-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   isolated:
+    name: ${{ github.event_name == 'push' && 'Produce synthetic checkpoint' || 'Resume synthetic checkpoint' }}
     if: >-
       github.ref == 'refs/heads/feat/phase5-checkpoint-workflow' ||
       (github.event_name == 'pull_request' &&
@@ -57,6 +58,7 @@ jobs:
           fi
           echo 'partial=true' >> "$GITHUB_OUTPUT"
       - name: Preserve synthetic checkpoint
+        id: checkpoint
         if: steps.produce.outputs.partial == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -65,6 +67,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
       - name: Preserve synthetic DB state
+        id: database
         if: steps.produce.outputs.partial == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -72,11 +75,15 @@ jobs:
           path: ${{ env.CHECKPOINT_TEST_DUMP }}
           if-no-files-found: error
           retention-days: 2
-      - name: Report the fixture producer as incomplete
+      - name: Verify expected partial result and both uploads
         if: steps.produce.outputs.partial == 'true'
+        env:
+          CHECKPOINT_ARTIFACT_ID: ${{ steps.checkpoint.outputs.artifact-id }}
+          DATABASE_ARTIFACT_ID: ${{ steps.database.outputs.artifact-id }}
         run: |
-          echo '::warning::Expected synthetic partial result. Artifacts are ready for the consumer.'
-          exit 2
+          test -n "$CHECKPOINT_ARTIFACT_ID"
+          test -n "$DATABASE_ARTIFACT_ID"
+          echo 'Verified the expected Collector exit 2 and both synthetic artifact uploads.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify and restore the prior run checkpoint
         id: restore
         if: github.event_name == 'pull_request'
