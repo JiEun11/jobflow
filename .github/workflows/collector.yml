@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: jobflow-collector
@@ -29,6 +30,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+          fetch-depth: ${{ vars.JOBFLOW_GREENHOUSE_CHECKPOINT_ENABLED == 'true' && '0' || '1' }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -37,10 +39,54 @@ jobs:
         run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
           pnpm install --frozen-lockfile --ignore-scripts
+      - name: Restore Greenhouse checkpoint
+        if: vars.JOBFLOW_GREENHOUSE_CHECKPOINT_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export JOBFLOW_GREENHOUSE_PROGRESS_FILE="$RUNNER_TEMP/jobflow-checkpoint/greenhouse-progress.json"
+          python3 ops/collector/checkpoint.py
+          echo "JOBFLOW_GREENHOUSE_PROGRESS_FILE=$JOBFLOW_GREENHOUSE_PROGRESS_FILE" >> "$GITHUB_ENV"
       - name: Collect approved boards
+        if: vars.JOBFLOW_GREENHOUSE_CHECKPOINT_ENABLED != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           JOBFLOW_COLLECTOR_ENABLED: ${{ vars.JOBFLOW_COLLECTOR_ENABLED }}
           JOBFLOW_COLLECTION_TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
           JOBFLOW_COLLECTION_DATE: ${{ inputs.seoul_date }}
         run: pnpm collect --registry
+      - name: Collect approved boards with checkpoint
+        id: collect_checkpoint
+        if: vars.JOBFLOW_GREENHOUSE_CHECKPOINT_ENABLED == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          JOBFLOW_COLLECTOR_ENABLED: ${{ vars.JOBFLOW_COLLECTOR_ENABLED }}
+          JOBFLOW_COLLECTION_TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+          JOBFLOW_COLLECTION_DATE: ${{ inputs.seoul_date }}
+        run: |
+          code=0
+          # pnpm's workspace filter maps nested nonzero exits to 1.
+          node packages/db/src/collect-cli.ts --registry --greenhouse-list-first || code=$?
+          case "$code" in
+            0) echo 'outcome=complete' >> "$GITHUB_OUTPUT" ;;
+            2) echo 'outcome=incomplete' >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::Collector failed (exit $code)."
+              exit "$code"
+              ;;
+          esac
+      - name: Preserve Greenhouse checkpoint
+        if: steps.collect_checkpoint.outputs.outcome == 'complete' || steps.collect_checkpoint.outputs.outcome == 'incomplete'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: jobflow-greenhouse-checkpoint-${{ github.run_attempt }}
+          path: ${{ env.JOBFLOW_GREENHOUSE_PROGRESS_FILE }}
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Report incomplete collection
+        if: always() && steps.collect_checkpoint.outputs.outcome == 'incomplete'
+        run: |
+          echo '## Incomplete collection' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Some approved postings remain pending. Check the checkpoint upload step before resuming.' >> "$GITHUB_STEP_SUMMARY"
+          echo '::warning::Collection is incomplete (exit 2).'
+          exit 2
