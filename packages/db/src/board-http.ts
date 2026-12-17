@@ -1,14 +1,20 @@
 import type { NormalizedJob } from '@jobflow/core/posting'
 
 export const maxBoardBytes = 2 * 1024 * 1024
-const maxAttempts = 3
+export const maxBoardAttempts = 3
 const timeout = 10_000
 const maxRetryWait = 10_000
 
-type Failure = 'timeout' | 'network' | 'rate_limit' | 'provider_error' | 'invalid_response' | 'board_rejected' | 'request_budget'
-export type BoardResult = { board: string; attempts: number; bytesRead: number } & (
-  { jobs: NormalizedJob[]; listed: number } | { error: Failure }
+export type Failure = 'timeout' | 'network' | 'rate_limit' | 'provider_error' | 'invalid_response' | 'board_rejected' | 'request_budget'
+export type DetailCoverage = { candidates: number; jdFetched: number; detailFailures: number; unqueried: number }
+export type BoardResult = { board: string; attempts: number; bytesRead: number; details?: DetailCoverage; error?: Failure } & (
+  { jobs: NormalizedJob[]; listed: number } | { error: Failure; listed?: number }
 )
+
+export function boardStatus(result: BoardResult) {
+  if (!('jobs' in result)) return 'failed'
+  return result.error ? 'partial' : 'success'
+}
 
 type RequestBudget = { attempts: number; bytes: number; bytesRead: number }
 export const boardBudget = (): RequestBudget => ({ attempts: 0, bytes: maxBoardBytes, bytesRead: 0 })
@@ -22,23 +28,22 @@ async function readPayload(response: Response, budget: RequestBudget) {
   }
   const reader = response.body.getReader()
   const chunks: Buffer[] = []
-  let bytes = 0
   try {
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      bytes += value.byteLength
       budget.bytesRead += value.byteLength
-      if (bytes > budget.bytes) {
+      if (value.byteLength > budget.bytes) {
+        budget.bytes = 0
         void reader.cancel().catch(() => {})
         return null
       }
+      budget.bytes -= value.byteLength
       chunks.push(Buffer.from(value))
     }
   } finally {
     reader.releaseLock()
   }
-  budget.bytes -= bytes
   try { return { data: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown } }
   catch { return null }
 }
@@ -51,7 +56,7 @@ function retryDelay(value: string | null, attempt: number) {
 
 export async function requestBoardJson(url: string, budget: RequestBudget, request = fetch,
   pause = pauseRequest): Promise<{ data: unknown } | { error: Failure }> {
-  while (budget.attempts < maxAttempts) {
+  while (budget.attempts < maxBoardAttempts && budget.bytes > 0) {
     budget.attempts++
     const signal = AbortSignal.timeout(timeout)
     let error: Failure
@@ -67,7 +72,7 @@ export async function requestBoardJson(url: string, budget: RequestBudget, reque
       error = signal.aborted ? 'timeout' : 'network'
     }
     const wait = retryDelay(delay, budget.attempts)
-    if (budget.attempts === maxAttempts || wait > maxRetryWait) return { error }
+    if (budget.attempts === maxBoardAttempts || budget.bytes === 0 || wait > maxRetryWait) return { error }
     await pause(wait)
   }
   return { error: 'request_budget' }

@@ -572,6 +572,36 @@ test('Jobflow against a fresh local PostgreSQL and the production server', { tim
       }
     })
 
+    await t.test('large Greenhouse partial collection stores verified JDs without duplicates on replay', async () => {
+      const connection = connectDatabase(env.DATABASE_URL.replace('jobflow_test@', 'jobflow_collector@'), 1)
+      const postings = [1, 2, 3].map((id) => ({
+        id, title: 'Full Stack Engineer', location: { name: 'Remote Canada' },
+        absolute_url: 'https://example.test/large-fixture/' + id,
+      }))
+      const metrics = []
+      const options = {
+        boards: '{"large-fixture":"Large Fixture"}', trigger: 'manual', day: '2020-01-06',
+        greenhouseListFirst: true, onBoard: (result) => metrics.push(result),
+        request: async (url) => {
+          if (url.endsWith('/jobs')) return Response.json({ jobs: postings, meta: { total: 3 } })
+          if (url.endsWith('/2')) return new Response(null, { status: 404 })
+          assert.ok(url.endsWith('/1'))
+          return Response.json({ ...postings[0], content: 'React and Node.js.' })
+        },
+      }
+      try {
+        assert.equal(await collect(connection.db, options), 'partial')
+        assert.equal(await collect(connection.db, options), 'partial')
+        assert.deepEqual(metrics.map(({ status, added, details, unchanged }) => [status, added, details.unqueried, unchanged]),
+          [['partial', 1, 1, 0], ['partial', 0, 1, 1]])
+        assert.equal(sql("select count(*) from jobflow_collection.job where board = 'large-fixture'"), '1')
+        assert.equal(sql("select count(*) from jobflow_collection.job_snapshot s join jobflow_collection.job j on j.id=s.job_id where j.board = 'large-fixture'"), '1')
+        assert.equal(sql("select count(*) from jobflow_collection.board_result where board = 'large-fixture' and status = 'partial' and matched = 1"), '2')
+      } finally {
+        await connection.pool.end()
+      }
+    })
+
     await t.test('restricted web role serves protected collected jobs and keeps PDF unavailable', async () => {
       await stop(app)
       await startApp({ DATABASE_URL: env.DATABASE_URL.replace('jobflow_test@', 'jobflow_web@'), JOBFLOW_DISABLE_PDF: '1' })

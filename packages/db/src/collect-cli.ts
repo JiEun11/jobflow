@@ -20,6 +20,7 @@ async function run() {
   try {
     const result = await collect(db, {
       boards, additionalBoards, registry, trigger, day: process.env.JOBFLOW_COLLECTION_DATE,
+      greenhouseListFirst: process.argv.includes('--greenhouse-list-first'),
       onBoard: (measurement) => console.log(JSON.stringify(measurement)),
     })
     console.log('Collection status: ' + result)

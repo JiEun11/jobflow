@@ -22,18 +22,19 @@ export function plainText(html: string) {
     .split(/\r?\n/).map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
 }
 
-export function matchPosting(title: string, location: string, jd: string) {
+// An omitted JD is for discovery only. Pass the actual JD for final matching.
+export function matchPosting(title: string, location: string, jd?: string) {
   const fullStack = /\bfull[\s–-]*stack\b/i.test(title)
   const frontEnd = /\bfront[\s–-]*end\b/i.test(title)
   const webReact = /\breact(?:\.js|js)?\b(?![- ]native)/i
   const genericWeb = /\b(?:software (?:engineer|developer)|product engineer)\b/i.test(title) &&
     !/\b(?:backend|back[- ]end|mobile|native|android|ios|security|infrastructure|data|devops|sre|embedded|manager|intern)\b/i.test(title) &&
-    webReact.test(jd) && /\b(?:typescript|node(?:\.js|js)|express\.js)\b/i.test(jd)
-  if (!fullStack && !(frontEnd && webReact.test(title + ' ' + jd)) && !genericWeb) return null
+    (jd === undefined || (webReact.test(jd) && /\b(?:typescript|node(?:\.js|js)|express\.js)\b/i.test(jd)))
+  if (!fullStack && !(frontEnd && (jd === undefined || webReact.test(title + ' ' + jd))) && !genericWeb) return null
 
   const explicitCanada = /\b(?:Canada|Canadian|British Columbia|Ontario|Québec|Quebec|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland|Labrador|Prince Edward Island|Northwest Territories|Nunavut|Yukon)\b|(?:^|[,(/]\s*)(?:BC|ON|QC|AB|MB|SK|NS|NB|NL|PE|NT|NU|YT)\s*(?:[,);/]|$)/i.test(location)
   const remoteCanada = /\bremote\b/i.test(location) &&
-    /\bremote\s*[-–:(]?\s*(?:within\s+|in\s+)?Canada\b|\bmust\s+(?:reside|be based|be located)\s+in\s+Canada\b/i.test(jd)
+    /\bremote\s*[-–:(]?\s*(?:within\s+|in\s+)?Canada\b|\bmust\s+(?:reside|be based|be located)\s+in\s+Canada\b/i.test(jd ?? '')
   if (!explicitCanada && !remoteCanada) return null
   const canadianVancouver = location.split(/[;|]/).some((part) =>
     /\bvancouver\b/i.test(part) && /\b(?:BC|British Columbia|Canada)\b/i.test(part) &&
